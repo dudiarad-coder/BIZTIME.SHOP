@@ -56,6 +56,7 @@ const ClientsPage = () => {
       fetchClients();
     } catch (error) {
       console.error('Failed to save client:', error);
+      if (error.response?.status === 402) window.location.href = '/billing';
     }
   };
 

@@ -236,6 +236,64 @@ def can_manage_team(user: dict) -> bool:
     return not is_team_member(user) or user.get("role") == "manager"
 
 
+# ============= BILLING HELPERS =============
+
+PLAN_DEFS = {
+    "pro_monthly": {"name": "BizTime Pro (Monthly)", "price": "49.00", "interval": "MONTH", "tier": "pro"},
+    "pro_yearly": {"name": "BizTime Pro (Yearly)", "price": "490.00", "interval": "YEAR", "tier": "pro"},
+    "business_monthly": {"name": "BizTime Business (Monthly)", "price": "99.00", "interval": "MONTH", "tier": "business"},
+    "business_yearly": {"name": "BizTime Business (Yearly)", "price": "990.00", "interval": "YEAR", "tier": "business"},
+}
+LIFETIME_PRICE = "3500.00"
+TRIAL_PROJECT_LIMIT = 2
+
+
+async def get_workspace_owner(user: dict) -> dict:
+    ws = workspace_of(user)
+    if ws == user["user_id"]:
+        return user
+    owner = await db.users.find_one({"user_id": ws}, {"_id": 0})
+    return owner or user
+
+
+def compute_billing(owner: dict) -> dict:
+    plan = owner.get("plan", "trial")
+    now = datetime.now(timezone.utc)
+    if plan in ("pro", "business", "lifetime"):
+        return {"plan": plan, "is_active": True, "trial_ends_at": None, "trial_days_left": 0,
+                "subscription_id": owner.get("paypal_subscription_id")}
+    trial_end = owner.get("trial_ends_at")
+    if isinstance(trial_end, str):
+        trial_end = datetime.fromisoformat(trial_end)
+    if trial_end and trial_end.tzinfo is None:
+        trial_end = trial_end.replace(tzinfo=timezone.utc)
+    if not trial_end:
+        # Legacy users without trial data get a fresh 3-day trial from now
+        trial_end = now + timedelta(days=3)
+    active = now < trial_end
+    days_left = max(0, (trial_end - now).days + (1 if (trial_end - now).seconds > 0 else 0)) if active else 0
+    return {"plan": "trial", "is_active": active, "trial_ends_at": trial_end.isoformat(),
+            "trial_days_left": days_left, "subscription_id": None}
+
+
+async def get_billing_for(user: dict) -> dict:
+    owner = await get_workspace_owner(user)
+    billing = compute_billing(owner)
+    if not owner.get("trial_ends_at") and billing["plan"] == "trial":
+        await db.users.update_one(
+            {"user_id": owner["user_id"]},
+            {"$set": {"plan": "trial", "trial_ends_at": billing["trial_ends_at"]}}
+        )
+    return billing
+
+
+async def require_active_plan(user: dict) -> dict:
+    billing = await get_billing_for(user)
+    if not billing["is_active"]:
+        raise HTTPException(status_code=402, detail="Subscription required")
+    return billing
+
+
 # ============= AUTH ROUTES =============
 
 @api_router.post("/auth/register", response_model=SessionResponse)
@@ -258,6 +316,8 @@ async def register(user_data: UserCreate, response: Response):
         "picture": None,
         "role": "user",
         "language": user_data.language,
+        "plan": "trial",
+        "trial_ends_at": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
         "created_at": datetime.now(timezone.utc)
     }
     
@@ -377,6 +437,8 @@ async def google_session(request: Request, response: Response):
             "picture": google_data.get("picture"),
             "role": "user",
             "language": "he",
+            "plan": "trial",
+            "trial_ends_at": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
             "created_at": datetime.now(timezone.utc)
         }
         await db.users.insert_one(user_doc)
@@ -463,6 +525,11 @@ async def get_projects(request: Request):
 async def create_project(project_data: ProjectCreate, request: Request):
     """Create new project"""
     user = await get_current_user(request)
+    billing = await require_active_plan(user)
+    if billing["plan"] == "trial":
+        count = await db.projects.count_documents({"user_id": workspace_of(user)})
+        if count >= TRIAL_PROJECT_LIMIT:
+            raise HTTPException(status_code=402, detail="Trial limited to 2 projects")
     
     project_id = f"proj_{uuid.uuid4().hex[:12]}"
     now = datetime.now(timezone.utc)
@@ -562,6 +629,7 @@ async def get_clients(request: Request):
 async def create_client(client_data: ClientCreate, request: Request):
     """Create new client"""
     user = await get_current_user(request)
+    await require_active_plan(user)
     
     client_id = f"client_{uuid.uuid4().hex[:12]}"
     now = datetime.now(timezone.utc)
@@ -644,6 +712,7 @@ async def get_invoices(request: Request):
 async def create_invoice(invoice_data: InvoiceCreate, request: Request):
     """Create new invoice"""
     user = await get_current_user(request)
+    await require_active_plan(user)
     
     invoice_id = f"inv_{uuid.uuid4().hex[:12]}"
     now = datetime.now(timezone.utc)
@@ -1253,6 +1322,11 @@ async def add_team_member(member_data: TeamMemberCreate, request: Request):
     user = await get_current_user(request)
     if not can_manage_team(user):
         raise HTTPException(status_code=403, detail="Insufficient permissions")
+    billing = await get_billing_for(user)
+    if billing["plan"] == "pro":
+        raise HTTPException(status_code=402, detail="Business plan required for team management")
+    if not billing["is_active"]:
+        raise HTTPException(status_code=402, detail="Subscription required")
     if member_data.role not in ("member", "manager"):
         raise HTTPException(status_code=400, detail="Invalid role")
     if len(member_data.password) < 6:
@@ -1470,6 +1544,257 @@ async def public_capture_order(share_token: str, capture_req: CaptureOrderReques
             {"$set": {"status": "paid", "updated_at": now}}
         )
     return {"status": capture_status}
+
+
+# ============= BILLING ROUTES =============
+
+async def ensure_paypal_product() -> str:
+    cfg = await db.paypal_config.find_one({"key": "product"}, {"_id": 0})
+    if cfg:
+        return cfg["paypal_id"]
+    token = await get_paypal_token()
+    async with httpx.AsyncClient() as http:
+        resp = await http.post(
+            f"{PAYPAL_BASE}/v1/catalogs/products",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={"name": "BizTime", "description": "BizTime - Business Resource & Time Management",
+                  "type": "SERVICE", "category": "SOFTWARE"}
+        )
+    if resp.status_code not in (200, 201):
+        logging.getLogger(__name__).error(f"PayPal product creation failed: {resp.text}")
+        raise HTTPException(status_code=502, detail="PayPal product creation failed")
+    product_id = resp.json()["id"]
+    await db.paypal_config.insert_one({"key": "product", "paypal_id": product_id})
+    return product_id
+
+
+async def ensure_paypal_plan(plan_key: str) -> str:
+    cfg = await db.paypal_config.find_one({"key": plan_key}, {"_id": 0})
+    if cfg:
+        return cfg["paypal_id"]
+    plan_def = PLAN_DEFS[plan_key]
+    product_id = await ensure_paypal_product()
+    token = await get_paypal_token()
+    async with httpx.AsyncClient() as http:
+        resp = await http.post(
+            f"{PAYPAL_BASE}/v1/billing/plans",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={
+                "product_id": product_id,
+                "name": plan_def["name"],
+                "billing_cycles": [{
+                    "frequency": {"interval_unit": plan_def["interval"], "interval_count": 1},
+                    "tenure_type": "REGULAR", "sequence": 1, "total_cycles": 0,
+                    "pricing_scheme": {"fixed_price": {"value": plan_def["price"], "currency_code": "ILS"}}
+                }],
+                "payment_preferences": {"auto_bill_outstanding": True, "payment_failure_threshold": 2}
+            }
+        )
+    if resp.status_code not in (200, 201):
+        logging.getLogger(__name__).error(f"PayPal plan creation failed: {resp.text}")
+        raise HTTPException(status_code=502, detail="PayPal plan creation failed")
+    plan_id = resp.json()["id"]
+    await db.paypal_config.insert_one({"key": plan_key, "paypal_id": plan_id})
+    return plan_id
+
+
+@api_router.get("/billing/plans")
+async def get_billing_plans():
+    return {
+        "plans": [
+            {"key": "pro_monthly", "tier": "pro", "price": 49, "interval": "month", "currency": "ILS"},
+            {"key": "pro_yearly", "tier": "pro", "price": 490, "interval": "year", "currency": "ILS"},
+            {"key": "business_monthly", "tier": "business", "price": 99, "interval": "month", "currency": "ILS"},
+            {"key": "business_yearly", "tier": "business", "price": 990, "interval": "year", "currency": "ILS"},
+            {"key": "lifetime", "tier": "lifetime", "price": 3500, "interval": "once", "currency": "ILS"}
+        ],
+        "trial_days": 3,
+        "trial_project_limit": TRIAL_PROJECT_LIMIT
+    }
+
+
+@api_router.get("/billing/status")
+async def get_billing_status(request: Request):
+    user = await get_current_user(request)
+    billing = await get_billing_for(user)
+    billing["is_owner"] = not is_team_member(user)
+    return billing
+
+
+class SubscribeRequest(BaseModel):
+    plan_key: str
+    origin_url: str
+
+
+@api_router.post("/billing/subscribe")
+async def billing_subscribe(sub_req: SubscribeRequest, request: Request):
+    user = await get_current_user(request)
+    if is_team_member(user):
+        raise HTTPException(status_code=403, detail="Only the workspace owner can manage the subscription")
+    if not paypal_configured():
+        raise HTTPException(status_code=503, detail="Payments not configured")
+
+    now = datetime.now(timezone.utc)
+
+    if sub_req.plan_key == "lifetime":
+        token = await get_paypal_token()
+        async with httpx.AsyncClient() as http:
+            resp = await http.post(
+                f"{PAYPAL_BASE}/v2/checkout/orders",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                json={
+                    "intent": "CAPTURE",
+                    "purchase_units": [{
+                        "reference_id": "biztime_lifetime",
+                        "description": "BizTime Lifetime License",
+                        "amount": {"currency_code": "ILS", "value": LIFETIME_PRICE}
+                    }],
+                    "application_context": {
+                        "brand_name": "BizTime", "user_action": "PAY_NOW",
+                        "return_url": f"{sub_req.origin_url}/billing/return?type=lifetime",
+                        "cancel_url": f"{sub_req.origin_url}/billing"
+                    }
+                }
+            )
+        if resp.status_code not in (200, 201):
+            logging.getLogger(__name__).error(f"PayPal lifetime order failed: {resp.text}")
+            raise HTTPException(status_code=502, detail="PayPal order creation failed")
+        order = resp.json()
+        approve_url = next(
+            (link["href"] for link in order.get("links", []) if link.get("rel") in ("approve", "payer-action")), None)
+        await db.app_purchases.insert_one({
+            "user_id": user["user_id"], "type": "lifetime", "paypal_order_id": order["id"],
+            "amount": float(LIFETIME_PRICE), "currency": "ILS", "status": "created",
+            "created_at": now.isoformat()
+        })
+        return {"approve_url": approve_url, "order_id": order["id"]}
+
+    if sub_req.plan_key not in PLAN_DEFS:
+        raise HTTPException(status_code=400, detail="Invalid plan")
+
+    plan_id = await ensure_paypal_plan(sub_req.plan_key)
+    token = await get_paypal_token()
+    async with httpx.AsyncClient() as http:
+        resp = await http.post(
+            f"{PAYPAL_BASE}/v1/billing/subscriptions",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={
+                "plan_id": plan_id,
+                "custom_id": user["user_id"],
+                "application_context": {
+                    "brand_name": "BizTime", "user_action": "SUBSCRIBE_NOW",
+                    "return_url": f"{sub_req.origin_url}/billing/return?type=subscription",
+                    "cancel_url": f"{sub_req.origin_url}/billing"
+                }
+            }
+        )
+    if resp.status_code not in (200, 201):
+        logging.getLogger(__name__).error(f"PayPal subscription creation failed: {resp.text}")
+        raise HTTPException(status_code=502, detail="PayPal subscription creation failed")
+    sub = resp.json()
+    approve_url = next(
+        (link["href"] for link in sub.get("links", []) if link.get("rel") in ("approve", "payer-action")), None)
+    await db.app_purchases.insert_one({
+        "user_id": user["user_id"], "type": "subscription", "plan_key": sub_req.plan_key,
+        "tier": PLAN_DEFS[sub_req.plan_key]["tier"], "paypal_subscription_id": sub["id"],
+        "status": "created", "created_at": now.isoformat()
+    })
+    return {"approve_url": approve_url, "subscription_id": sub["id"]}
+
+
+class ConfirmRequest(BaseModel):
+    subscription_id: Optional[str] = None
+    order_id: Optional[str] = None
+
+
+@api_router.post("/billing/confirm")
+async def billing_confirm(confirm_req: ConfirmRequest, request: Request):
+    user = await get_current_user(request)
+    now = datetime.now(timezone.utc)
+
+    if confirm_req.subscription_id:
+        purchase = await db.app_purchases.find_one(
+            {"paypal_subscription_id": confirm_req.subscription_id, "user_id": user["user_id"]}, {"_id": 0})
+        if not purchase:
+            raise HTTPException(status_code=404, detail="Subscription not found")
+        token = await get_paypal_token()
+        async with httpx.AsyncClient() as http:
+            resp = await http.get(
+                f"{PAYPAL_BASE}/v1/billing/subscriptions/{confirm_req.subscription_id}",
+                headers={"Authorization": f"Bearer {token}"}
+            )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=502, detail="Failed to verify subscription")
+        status = resp.json().get("status")
+        if status in ("ACTIVE", "APPROVED"):
+            await db.app_purchases.update_one(
+                {"paypal_subscription_id": confirm_req.subscription_id},
+                {"$set": {"status": "active", "activated_at": now.isoformat()}})
+            await db.users.update_one(
+                {"user_id": user["user_id"]},
+                {"$set": {"plan": purchase["tier"], "plan_key": purchase["plan_key"],
+                          "paypal_subscription_id": confirm_req.subscription_id}})
+            return {"status": "active", "plan": purchase["tier"]}
+        return {"status": status.lower() if status else "unknown"}
+
+    if confirm_req.order_id:
+        purchase = await db.app_purchases.find_one(
+            {"paypal_order_id": confirm_req.order_id, "user_id": user["user_id"]}, {"_id": 0})
+        if not purchase:
+            raise HTTPException(status_code=404, detail="Purchase not found")
+        if purchase["status"] == "active":
+            return {"status": "active", "plan": "lifetime"}
+        token = await get_paypal_token()
+        async with httpx.AsyncClient() as http:
+            resp = await http.post(
+                f"{PAYPAL_BASE}/v2/checkout/orders/{confirm_req.order_id}/capture",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            )
+        if resp.status_code not in (200, 201):
+            logging.getLogger(__name__).error(f"Lifetime capture failed: {resp.text}")
+            raise HTTPException(status_code=502, detail="Payment capture failed")
+        if resp.json().get("status") == "COMPLETED":
+            await db.app_purchases.update_one(
+                {"paypal_order_id": confirm_req.order_id},
+                {"$set": {"status": "active", "activated_at": now.isoformat()}})
+            await db.users.update_one(
+                {"user_id": user["user_id"]},
+                {"$set": {"plan": "lifetime", "plan_key": "lifetime"}})
+            return {"status": "active", "plan": "lifetime"}
+        return {"status": "failed"}
+
+    raise HTTPException(status_code=400, detail="subscription_id or order_id required")
+
+
+@api_router.post("/billing/cancel")
+async def billing_cancel(request: Request):
+    user = await get_current_user(request)
+    if is_team_member(user):
+        raise HTTPException(status_code=403, detail="Only the workspace owner can manage the subscription")
+    sub_id = user.get("paypal_subscription_id")
+    if not sub_id or user.get("plan") not in ("pro", "business"):
+        raise HTTPException(status_code=400, detail="No active subscription")
+
+    token = await get_paypal_token()
+    async with httpx.AsyncClient() as http:
+        resp = await http.post(
+            f"{PAYPAL_BASE}/v1/billing/subscriptions/{sub_id}/cancel",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={"reason": "User requested cancellation"}
+        )
+    if resp.status_code not in (204, 200):
+        logging.getLogger(__name__).error(f"Subscription cancel failed: {resp.text}")
+        raise HTTPException(status_code=502, detail="Failed to cancel subscription")
+
+    now = datetime.now(timezone.utc)
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {"$set": {"plan": "trial", "trial_ends_at": now.isoformat()},
+         "$unset": {"paypal_subscription_id": "", "plan_key": ""}})
+    await db.app_purchases.update_one(
+        {"paypal_subscription_id": sub_id},
+        {"$set": {"status": "cancelled", "cancelled_at": now.isoformat()}})
+    return {"status": "cancelled"}
 
 
 # Include the router in the main app

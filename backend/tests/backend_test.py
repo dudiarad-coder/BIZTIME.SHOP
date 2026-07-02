@@ -659,3 +659,217 @@ class TestWorkerPermissions:
             after = admin_session.get(f"{API}/team").json()
             restored = next(m for m in after if m["user_id"] == worker_id)
             assert restored["role"] == (original_role or "member")
+
+
+
+# ============================================================================
+# BILLING / SUBSCRIPTION / TRIAL TESTS (iteration 3)
+# Note: PayPal LIVE mode - we only verify approve_url shape, never approve.
+# ============================================================================
+
+from datetime import datetime, timezone, timedelta  # noqa: E402
+from pymongo import MongoClient  # noqa: E402
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv('/app/backend/.env')
+
+MONGO_URL = os.environ.get('MONGO_URL')
+DB_NAME = os.environ.get('DB_NAME')
+_mongo_client = MongoClient(MONGO_URL)
+_db = _mongo_client[DB_NAME]
+
+
+@pytest.fixture(scope="module")
+def fresh_trial_user():
+    """Register a completely fresh user - starts on 3-day trial."""
+    s = requests.Session()
+    email = f"billtest_{uuid.uuid4().hex[:10]}@biztime.com"
+    r = s.post(f"{API}/auth/register", json={
+        "email": email, "password": "Trial123!", "name": "Billing Trial User", "language": "he"
+    })
+    assert r.status_code == 200, f"register failed: {r.status_code} {r.text}"
+    user_id = r.json().get("user", {}).get("user_id") or r.json().get("user_id")
+
+    yield s, email, user_id
+
+    # ---- Cleanup ----
+    try:
+        # Delete resources owned by the user
+        _db.projects.delete_many({"user_id": user_id})
+        _db.clients.delete_many({"user_id": user_id})
+        _db.invoices.delete_many({"user_id": user_id})
+        _db.app_purchases.delete_many({"user_id": user_id})
+        _db.user_sessions.delete_many({"user_id": user_id})
+        _db.users.delete_many({"user_id": user_id})
+    except Exception as e:
+        print(f"cleanup error: {e}")
+
+
+class TestBillingPlans:
+    def test_plans_public_no_auth(self):
+        """GET /api/billing/plans is public and returns 5 plans + trial config."""
+        r = requests.get(f"{API}/billing/plans")
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["trial_days"] == 3
+        assert data["trial_project_limit"] == 2
+        keys = {p["key"] for p in data["plans"]}
+        assert keys == {"pro_monthly", "pro_yearly", "business_monthly", "business_yearly", "lifetime"}
+        # Verify prices
+        priced = {p["key"]: p["price"] for p in data["plans"]}
+        assert priced["pro_monthly"] == 49
+        assert priced["pro_yearly"] == 490
+        assert priced["business_monthly"] == 99
+        assert priced["business_yearly"] == 990
+        assert priced["lifetime"] == 3500
+        for p in data["plans"]:
+            assert p["currency"] == "ILS"
+
+
+class TestBillingStatusFreshUser:
+    def test_new_user_starts_on_trial(self, fresh_trial_user):
+        s, email, _ = fresh_trial_user
+        r = s.get(f"{API}/billing/status")
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["plan"] == "trial"
+        assert data["is_active"] is True
+        # trial_days_left should be > 0 and <= 3
+        assert 1 <= data["trial_days_left"] <= 3
+        assert data["is_owner"] is True
+
+    def test_billing_status_requires_auth(self):
+        r = requests.get(f"{API}/billing/status")
+        assert r.status_code == 401
+
+
+class TestTrialLimits:
+    def test_trial_can_create_two_projects_third_returns_402(self, fresh_trial_user):
+        s, _, _ = fresh_trial_user
+        # Should be able to create 2 projects
+        p1 = s.post(f"{API}/projects", json={"title": "TEST_TrialP1"})
+        assert p1.status_code == 200, p1.text
+        p2 = s.post(f"{API}/projects", json={"title": "TEST_TrialP2"})
+        assert p2.status_code == 200, p2.text
+        # Third should fail with 402
+        p3 = s.post(f"{API}/projects", json={"title": "TEST_TrialP3"})
+        assert p3.status_code == 402, f"expected 402, got {p3.status_code}: {p3.text}"
+        assert "Trial" in p3.text or "2 projects" in p3.text or "limit" in p3.text.lower()
+
+    def test_trial_can_create_client_and_invoice(self, fresh_trial_user):
+        s, _, _ = fresh_trial_user
+        c = s.post(f"{API}/clients", json={"name": "TEST_TrialClient"})
+        assert c.status_code == 200, c.text
+        cid = c.json()["client_id"]
+        inv = s.post(f"{API}/invoices", json={"client_id": cid, "amount": 100.0})
+        assert inv.status_code == 200, inv.text
+
+
+class TestBillingSubscribe:
+    def test_subscribe_invalid_plan_returns_400(self, fresh_trial_user):
+        s, _, _ = fresh_trial_user
+        r = s.post(f"{API}/billing/subscribe",
+                   json={"plan_key": "not_a_plan", "origin_url": "https://example.com"})
+        assert r.status_code == 400, r.text
+
+    def test_subscribe_pro_monthly_returns_approve_url(self, fresh_trial_user):
+        """Calls PayPal live to create a subscription (no charge until approval)."""
+        s, _, _ = fresh_trial_user
+        r = s.post(f"{API}/billing/subscribe",
+                   json={"plan_key": "pro_monthly", "origin_url": "https://example.com"})
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert "approve_url" in data
+        assert "subscription_id" in data
+        assert data["approve_url"] and "paypal.com" in data["approve_url"]
+        # DO NOT open approve_url
+
+    def test_subscribe_lifetime_returns_approve_url_and_order_id(self, fresh_trial_user):
+        s, _, _ = fresh_trial_user
+        r = s.post(f"{API}/billing/subscribe",
+                   json={"plan_key": "lifetime", "origin_url": "https://example.com"})
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert "approve_url" in data
+        assert "order_id" in data
+        assert data["approve_url"] and "paypal.com" in data["approve_url"]
+
+    def test_subscribe_requires_auth(self):
+        r = requests.post(f"{API}/billing/subscribe",
+                          json={"plan_key": "pro_monthly", "origin_url": "https://example.com"})
+        assert r.status_code == 401
+
+
+class TestBillingConfirmCancel:
+    def test_confirm_unknown_subscription_returns_404(self, admin_session):
+        r = admin_session.post(f"{API}/billing/confirm",
+                               json={"subscription_id": "I-DOES-NOT-EXIST-12345"})
+        assert r.status_code == 404
+
+    def test_cancel_without_subscription_returns_400(self, admin_session):
+        """Admin has lifetime plan (no subscription_id) -> 400."""
+        r = admin_session.post(f"{API}/billing/cancel", json={})
+        assert r.status_code == 400
+
+
+class TestTrialExpired:
+    """Expire trial in DB and verify 402 on writes, but reads still work."""
+
+    def test_expired_trial_blocks_writes_allows_reads(self, fresh_trial_user):
+        s, _, user_id = fresh_trial_user
+        # Set trial_ends_at to a past date via direct DB update
+        past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        result = _db.users.update_one(
+            {"user_id": user_id},
+            {"$set": {"trial_ends_at": past, "plan": "trial"}}
+        )
+        assert result.matched_count == 1, f"user {user_id} not found in db"
+
+        # Status should now show inactive
+        r = s.get(f"{API}/billing/status")
+        assert r.status_code == 200
+        status = r.json()
+        assert status["plan"] == "trial"
+        assert status["is_active"] is False
+
+        # Write operations should return 402
+        r = s.post(f"{API}/projects", json={"title": "TEST_ExpiredProj"})
+        assert r.status_code == 402, f"expected 402, got {r.status_code}"
+        r = s.post(f"{API}/clients", json={"name": "TEST_ExpiredCli"})
+        assert r.status_code == 402
+        r = s.post(f"{API}/invoices", json={"amount": 10.0})
+        assert r.status_code == 402
+
+        # Read operations should still work
+        r = s.get(f"{API}/projects")
+        assert r.status_code == 200
+        r = s.get(f"{API}/clients")
+        assert r.status_code == 200
+        r = s.get(f"{API}/invoices")
+        assert r.status_code == 200
+        r = s.get(f"{API}/dashboard/stats")
+        assert r.status_code == 200
+
+
+class TestBillingOwnerVsTeamMember:
+    def test_admin_lifetime_active(self, admin_session):
+        r = admin_session.get(f"{API}/billing/status")
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["plan"] == "lifetime"
+        assert data["is_active"] is True
+        assert data["is_owner"] is True
+
+    def test_worker_inherits_owner_plan_and_is_not_owner(self, worker_session):
+        r = worker_session.get(f"{API}/billing/status")
+        assert r.status_code == 200, r.text
+        data = r.json()
+        # worker belongs to admin's workspace (admin has lifetime)
+        assert data["plan"] == "lifetime"
+        assert data["is_active"] is True
+        assert data["is_owner"] is False
+
+    def test_worker_cannot_subscribe(self, worker_session):
+        r = worker_session.post(f"{API}/billing/subscribe",
+                                json={"plan_key": "pro_monthly", "origin_url": "https://example.com"})
+        assert r.status_code == 403, r.text

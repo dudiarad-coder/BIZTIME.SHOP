@@ -1,0 +1,46 @@
+{
+  "summary": "Iteration 3: Subscription/monetization (trial + Pro/Business/Lifetime + PayPal LIVE). Backend: 57 passed, 1 skipped (demo-only test). Added 15 new pytest cases (TestBillingPlans, TestBillingStatusFreshUser, TestTrialLimits, TestBillingSubscribe, TestBillingConfirmCancel, TestTrialExpired, TestBillingOwnerVsTeamMember) - all green. Verified PayPal LIVE approve_urls returned for pro_monthly/lifetime WITHOUT approving (no charges). Frontend: fixed critical missing import (LanguageSelector) in RegisterPage that made /register blank. After fix, verified full trial UX: register -> trial-banner (3 days) on dashboard -> upgrade link routes to /billing -> billing page shows plan='תקופת ניסיון' + trial-days-left; trial user can create 2 projects, 3rd redirects to /billing (402). Admin (lifetime) shows plan='לכל החיים', 3 plan cards render, monthly/yearly toggle switches 49<->490 and 99<->990, all subscribe buttons disabled for lifetime user, no trial banner on any admin page.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/billing/subscribe (LIVE mode)", "issue": "Real PayPal subscription+order records get created in app_purchases with status='created' every time subscribe is called, even from tests. They never activate (we don't approve), but they accumulate. Consider TTL cleanup or expiring 'created' records older than 24h."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RegisterPage", "issue": "FIXED by testing agent: LanguageSelector used on line 54 but not imported - caused /register page to render blank. Added `import { LanguageSelector } from '../components/LanguageSelector';`", "selector": "/app/frontend/src/pages/RegisterPage.js", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Verify the RegisterPage LanguageSelector import fix (already applied); consider adding a Landing/Register visual regression test.",
+    "Consider cleanup job for stale app_purchases with status='created' (>24h) - live PayPal records accumulate as users abandon the flow.",
+    "PayPal PLAN_DEFS uses currency ILS in plan creation but PayPal live may not support ILS billing plans on all merchant configurations - main agent should verify with real approve flow that the plan is actually created (ensure_paypal_plan) once with a real merchant approval attempt."
+  ],
+  "critical_code_review_comments": [
+    "server.py line 528-532: create_project trial check counts projects for the workspace before checking if the current user is a team member. If workspace owner is on lifetime, is_active=True is returned and the count check is skipped (correct: billing['plan'] != 'trial'). But if worker is on trial workspace, they can also create - fine. Behavior correct, just documenting.",
+    "server.py compute_billing (line 274): days_left calculation `(trial_end - now).days + (1 if (trial_end - now).seconds > 0 else 0)` - .seconds field on negative timedelta is confusing. For fresh trial 3 days = 3 in tests, but boundary math could be flaky at midnight UTC. Consider `math.ceil(delta.total_seconds() / 86400)`.",
+    "server.py billing_subscribe (line 1626): origin_url is trusted from client - open-redirect risk on return_url. Already flagged in iter-2 for payments/create-order; same issue here.",
+    "server.py billing_cancel (line 1789-1793): on cancel, sets trial_ends_at to NOW (expiring trial immediately) - user with active Pro plan who cancels loses grace period. PayPal typically continues subscription until end of paid period; consider setting plan='pro' but subscription_end_at to end of current billing cycle, then downgrading on next billing/webhook.",
+    "server.py billing_confirm: no webhook handler for PayPal subscription lifecycle (BILLING.SUBSCRIPTION.CANCELLED, PAYMENT.SALE.DENIED etc). Users who cancel via PayPal directly, or whose payments fail, won't be downgraded automatically. Recommend implementing PayPal webhook endpoint.",
+    "server.py get_billing_for (line 282-286): auto-persists trial_ends_at only when missing. Legacy admin/worker users without plan field would get set to 'trial' automatically on first call - risk of accidental downgrade if admin lifetime plan is ever cleared. Guard with plan!=None check.",
+    "BillingPage.js line 39: window.location.href = approve_url performs full-page redirect to PayPal - user session cookie is preserved (SameSite=Lax). OK.",
+    "Layout.js line 32-36: billing status fetched on every mount but silently swallows errors (.catch(() => {})). If billing endpoint fails for a paid user, the trial banner won't appear, but no user feedback either. Consider a subtle indicator when billing status can't load."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py",
+    "/app/frontend/src/pages/RegisterPage.js"
+  ],
+  "success_rate": {"backend": "100% (57 passed, 1 skipped demo)", "frontend": "100% (all subscription UI flows verified after RegisterPage import fix)"},
+  "test_credentials": "admin@biztime.com / Admin123! (lifetime), worker@biztime.com / Worker123! (member of admin workspace)",
+  "seed_data_creation": "Fresh test users (billtest_*, biluitest_*) created during backend & frontend testing were cleaned up from db (users, user_sessions, projects, clients, invoices, app_purchases collections). Two PayPal LIVE records (1 subscription, 1 lifetime order) remain in app_purchases with status='created' from subscribe API tests - these were never approved and thus no charges were made; they will remain as 'created' orphan records.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend billing endpoints (/api/billing/plans|status|subscribe|confirm|cancel) fully covered in TestBilling* classes in backend_test.py. Trial expiration is tested via direct DB manipulation (trial_ends_at to past). PayPal LIVE approve_urls are verified but NEVER approved. RegisterPage LanguageSelector import bug was fixed. Cannot E2E test /billing/return (requires real PayPal approval - would trigger real ₪49-₪3500 charge). If retesting, use fresh test user emails (biluitest_/billtest_ prefix) and clean up in db afterwards.",
+  "rca of the issue": "Critical bug found + fixed: RegisterPage.js used <LanguageSelector variant='dark'/> at line 54 but the module was never imported. Root cause: earlier iteration added language selector to LoginPage.js (imported correctly) but forgot import when adding to RegisterPage. React catches this at render time as a ReferenceError, error boundary catches it, root is empty, whole /register route is unusable. Repro: navigate to /register, observe blank purple gradient page + console 'LanguageSelector is not defined' + 'An error occurred in the <RegisterPage> component'. Fix applied: added `import { LanguageSelector } from '../components/LanguageSelector';` to RegisterPage.js line 5. Verified fix by re-running full trial flow end-to-end."
+}

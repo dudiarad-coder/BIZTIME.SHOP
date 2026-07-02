@@ -48,6 +48,7 @@ const ProjectsPage = () => {
       fetchProjects();
     } catch (error) {
       console.error('Failed to create project:', error);
+      if (error.response?.status === 402) window.location.href = '/billing';
     }
   };
 

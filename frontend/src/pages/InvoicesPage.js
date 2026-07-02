@@ -69,6 +69,7 @@ const InvoicesPage = () => {
       fetchAll();
     } catch (error) {
       console.error('Failed to create invoice:', error);
+      if (error.response?.status === 402) window.location.href = '/billing';
     }
   };
 

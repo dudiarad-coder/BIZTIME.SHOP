@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { LanguageSelector } from './LanguageSelector';
 import {
@@ -10,11 +11,14 @@ import {
   FileText,
   CreditCard,
   UsersRound,
+  Crown,
   Settings,
   LogOut,
   Menu,
   X
 } from 'lucide-react';
+
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 
 const Layout = ({ children }) => {
   const { t, i18n } = useTranslation();
@@ -22,7 +26,14 @@ const Layout = ({ children }) => {
   const location = useLocation();
   const { user, logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [billing, setBilling] = useState(null);
   const isRTL = i18n.language === 'he';
+
+  useEffect(() => {
+    axios.get(`${BACKEND_URL}/api/billing/status`, { withCredentials: true })
+      .then(res => setBilling(res.data))
+      .catch(() => {});
+  }, []);
 
   const handleLogout = async () => {
     await logout();
@@ -35,7 +46,8 @@ const Layout = ({ children }) => {
     { icon: Users, label: t('clients'), path: '/clients', testId: 'nav-clients' },
     { icon: FileText, label: t('invoices'), path: '/invoices', testId: 'nav-invoices' },
     { icon: CreditCard, label: t('payments'), path: '/payments', testId: 'nav-payments' },
-    { icon: UsersRound, label: t('team'), path: '/team', testId: 'nav-team' }
+    { icon: UsersRound, label: t('team'), path: '/team', testId: 'nav-team' },
+    { icon: Crown, label: t('billing'), path: '/billing', testId: 'nav-billing' }
   ];
 
   return (
@@ -149,6 +161,21 @@ const Layout = ({ children }) => {
 
         {/* Page Content */}
         <main className="p-6 lg:p-8">
+          {billing?.plan === 'trial' && location.pathname !== '/billing' && (
+            <div
+              className={`mb-6 px-4 py-3 rounded-lg text-sm font-medium flex flex-wrap items-center justify-between gap-2 ${billing.is_active ? 'bg-amber-50 border border-amber-200 text-amber-800' : 'bg-red-50 border border-red-200 text-red-800'}`}
+              data-testid="trial-banner"
+            >
+              <span>
+                {billing.is_active
+                  ? t('billing.trialDaysLeft', { days: billing.trial_days_left })
+                  : t('billing.trialExpired')}
+              </span>
+              <Link to="/billing" className="underline font-bold" data-testid="trial-banner-upgrade">
+                {t('billing.upgrade')}
+              </Link>
+            </div>
+          )}
           {children}
         </main>
       </div>
