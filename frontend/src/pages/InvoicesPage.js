@@ -53,6 +53,22 @@ const InvoicesPage = () => {
     }
   };
 
+  const computeDueDate = (terms) => {
+    if (!terms) return '';
+    const now = new Date();
+    const eom = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+    const map = { immediate: now, eom, eom_30: addDays(eom, 30), eom_60: addDays(eom, 60), eom_90: addDays(eom, 90) };
+    const d = map[terms];
+    return d ? d.toISOString().split('T')[0] : '';
+  };
+
+  const handleClientSelect = (clientId) => {
+    const client = clients.find(c => c.client_id === clientId);
+    const suggested = computeDueDate(client?.payment_terms);
+    setFormData(f => ({ ...f, client_id: clientId, due_date: suggested || f.due_date }));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
@@ -465,7 +481,7 @@ const InvoicesPage = () => {
                   </label>
                   <select
                     value={formData.client_id}
-                    onChange={(e) => setFormData({ ...formData, client_id: e.target.value })}
+                    onChange={(e) => handleClientSelect(e.target.value)}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
                     data-testid="invoice-client-select"
                   >

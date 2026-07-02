@@ -47,7 +47,8 @@ const Layout = ({ children }) => {
     { icon: FileText, label: t('invoices'), path: '/invoices', testId: 'nav-invoices' },
     { icon: CreditCard, label: t('payments'), path: '/payments', testId: 'nav-payments' },
     { icon: UsersRound, label: t('team'), path: '/team', testId: 'nav-team' },
-    { icon: Crown, label: t('billing'), path: '/billing', testId: 'nav-billing' }
+    { icon: Crown, label: t('billing'), path: '/billing', testId: 'nav-billing' },
+    { icon: Settings, label: t('settings'), path: '/settings', testId: 'nav-settings' }
   ];
 
   return (

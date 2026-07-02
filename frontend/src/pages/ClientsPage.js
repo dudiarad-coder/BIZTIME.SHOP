@@ -18,7 +18,9 @@ const ClientsPage = () => {
     email: '',
     phone: '',
     company: '',
-    address: ''
+    address: '',
+    payment_method: '',
+    payment_terms: ''
   });
 
   useEffect(() => {
@@ -87,7 +89,7 @@ const ClientsPage = () => {
   const handleCloseModal = () => {
     setShowModal(false);
     setEditingClient(null);
-    setFormData({ name: '', email: '', phone: '', company: '', address: '' });
+    setFormData({ name: '', email: '', phone: '', company: '', address: '', payment_method: '', payment_terms: '' });
   };
 
   return (
@@ -160,6 +162,20 @@ const ClientsPage = () => {
                   )}
                   {client.address && (
                     <p className="text-sm text-gray-500 mt-2">{client.address}</p>
+                  )}
+                  {(client.payment_method || client.payment_terms) && (
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {client.payment_method && (
+                        <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 text-xs font-medium" data-testid={`client-pm-${client.client_id}`}>
+                          {t(`pm.${client.payment_method}`)}
+                        </span>
+                      )}
+                      {client.payment_terms && (
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-xs font-medium" data-testid={`client-terms-${client.client_id}`}>
+                          {t(`terms.${client.payment_terms}`)}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -258,6 +274,46 @@ const ClientsPage = () => {
                     rows={2}
                     data-testid="client-address-input"
                   />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      {t('clients.paymentMethod')}
+                    </label>
+                    <select
+                      value={formData.payment_method}
+                      onChange={(e) => setFormData({ ...formData, payment_method: e.target.value })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                      data-testid="client-payment-method-select"
+                    >
+                      <option value="">--</option>
+                      <option value="bank">{t('pm.bank')}</option>
+                      <option value="paypal">{t('pm.paypal')}</option>
+                      <option value="credit">{t('pm.credit')}</option>
+                      <option value="cash">{t('pm.cash')}</option>
+                      <option value="check">{t('pm.check')}</option>
+                      <option value="other">{t('pm.other')}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      {t('clients.paymentTerms')}
+                    </label>
+                    <select
+                      value={formData.payment_terms}
+                      onChange={(e) => setFormData({ ...formData, payment_terms: e.target.value })}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                      data-testid="client-payment-terms-select"
+                    >
+                      <option value="">--</option>
+                      <option value="immediate">{t('terms.immediate')}</option>
+                      <option value="eom">{t('terms.eom')}</option>
+                      <option value="eom_30">{t('terms.eom_30')}</option>
+                      <option value="eom_60">{t('terms.eom_60')}</option>
+                      <option value="eom_90">{t('terms.eom_90')}</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div className="flex gap-2">

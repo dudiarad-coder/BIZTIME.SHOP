@@ -15,7 +15,12 @@ import httpx
 import asyncio
 import base64
 import math
+import calendar
 import resend
+import aiosmtplib
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.mime.application import MIMEApplication
 from weasyprint import HTML as WeasyHTML
 from starlette.concurrency import run_in_threadpool
 
@@ -105,6 +110,8 @@ class ClientBase(BaseModel):
     phone: Optional[str] = None
     company: Optional[str] = None
     address: Optional[str] = None
+    payment_method: Optional[str] = None
+    payment_terms: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
@@ -114,6 +121,8 @@ class ClientCreate(BaseModel):
     phone: Optional[str] = None
     company: Optional[str] = None
     address: Optional[str] = None
+    payment_method: Optional[str] = None
+    payment_terms: Optional[str] = None
 
 class ClientUpdate(BaseModel):
     name: Optional[str] = None
@@ -121,6 +130,8 @@ class ClientUpdate(BaseModel):
     phone: Optional[str] = None
     company: Optional[str] = None
     address: Optional[str] = None
+    payment_method: Optional[str] = None
+    payment_terms: Optional[str] = None
 
 class InvoiceBase(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -293,6 +304,21 @@ async def require_active_plan(user: dict) -> dict:
     if not billing["is_active"]:
         raise HTTPException(status_code=402, detail="Subscription required")
     return billing
+
+
+def compute_due_date(terms: str, base: datetime) -> Optional[datetime]:
+    if not terms:
+        return None
+    last_day = calendar.monthrange(base.year, base.month)[1]
+    eom = base.replace(day=last_day)
+    mapping = {
+        "immediate": base,
+        "eom": eom,
+        "eom_30": eom + timedelta(days=30),
+        "eom_60": eom + timedelta(days=60),
+        "eom_90": eom + timedelta(days=90)
+    }
+    return mapping.get(terms)
 
 
 # ============= AUTH ROUTES =============
@@ -717,6 +743,13 @@ async def create_invoice(invoice_data: InvoiceCreate, request: Request):
     
     invoice_id = f"inv_{uuid.uuid4().hex[:12]}"
     now = datetime.now(timezone.utc)
+    
+    # Auto-calculate due date from client's payment terms
+    if not invoice_data.due_date and invoice_data.client_id:
+        terms_client = await db.clients.find_one(
+            {"client_id": invoice_data.client_id}, {"_id": 0, "payment_terms": 1})
+        if terms_client and terms_client.get("payment_terms"):
+            invoice_data.due_date = compute_due_date(terms_client["payment_terms"], now)
     
     # Generate invoice number
     invoice_count = await db.invoices.count_documents({"user_id": workspace_of(user)})
@@ -1256,23 +1289,20 @@ async def send_invoice_email(invoice_id: str, send_req: SendInvoiceRequest, requ
     pdf_bytes = await run_in_threadpool(lambda: WeasyHTML(string=pdf_html).write_pdf())
 
     labels = EMAIL_LABELS[lang]
-    params = {
-        "from": f"{user['name']} - BizTime <{SENDER_EMAIL}>",
-        "reply_to": [user["email"]],
-        "to": [client_doc["email"]],
-        "subject": f"{labels['subject']} {invoice['invoice_number']} - {user['name']}",
-        "html": build_invoice_email_html(invoice, client_doc, user, lang),
-        "attachments": [{
-            "filename": f"{invoice['invoice_number']}.pdf",
-            "content": base64.b64encode(pdf_bytes).decode()
-        }]
-    }
+    owner = await get_workspace_owner(user)
+    owner_doc = await db.users.find_one({"user_id": owner["user_id"]}, {"_id": 0})
 
     try:
-        result = await asyncio.to_thread(resend.Emails.send, params)
+        channel = await send_business_email(
+            owner_doc or owner,
+            client_doc["email"],
+            f"{labels['subject']} {invoice['invoice_number']} - {user['name']}",
+            build_invoice_email_html(invoice, client_doc, user, lang),
+            attachment={"filename": f"{invoice['invoice_number']}.pdf", "content": pdf_bytes}
+        )
     except Exception as e:
         logging.getLogger(__name__).error(f"Failed to send invoice email: {e}")
-        raise HTTPException(status_code=502, detail=f"Email sending failed: {e}")
+        raise HTTPException(status_code=502, detail="Email sending failed")
 
     if invoice["status"] == "draft":
         await db.invoices.update_one(
@@ -1280,7 +1310,7 @@ async def send_invoice_email(invoice_id: str, send_req: SendInvoiceRequest, requ
             {"$set": {"status": "sent", "updated_at": datetime.now(timezone.utc)}}
         )
 
-    return {"status": "sent", "email_id": result.get("id"), "to": client_doc["email"]}
+    return {"status": "sent", "channel": channel, "to": client_doc["email"]}
 
 
 # ============= TEAM MANAGEMENT =============
@@ -1925,6 +1955,263 @@ async def paypal_webhook(request: Request):
     return {"status": "ok"}
 
 
+# ============= BUSINESS EMAIL (SMTP) SETTINGS =============
+
+async def send_email_smtp(settings: dict, to: str, subject: str, html: str, attachment: dict = None):
+    msg = MIMEMultipart()
+    sender_name = settings.get("sender_name") or "BizTime"
+    msg["From"] = f"{sender_name} <{settings['smtp_user']}>"
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg.attach(MIMEText(html, "html", "utf-8"))
+    if attachment:
+        part = MIMEApplication(attachment["content"], _subtype="pdf")
+        part.add_header("Content-Disposition", "attachment", filename=attachment["filename"])
+        msg.attach(part)
+    port = int(settings.get("smtp_port", 587))
+    await aiosmtplib.send(
+        msg,
+        hostname=settings["smtp_host"],
+        port=port,
+        username=settings["smtp_user"],
+        password=settings["smtp_password"],
+        start_tls=(port != 465),
+        use_tls=(port == 465),
+        timeout=25
+    )
+
+
+async def send_business_email(owner: dict, to: str, subject: str, html: str, attachment: dict = None) -> str:
+    """Send from the business's own SMTP if connected, otherwise fall back to Resend."""
+    es = owner.get("email_settings")
+    if es and es.get("smtp_host"):
+        await send_email_smtp(es, to, subject, html, attachment)
+        return "smtp"
+    params = {
+        "from": f"{owner['name']} - BizTime <{SENDER_EMAIL}>",
+        "reply_to": [owner["email"]],
+        "to": [to],
+        "subject": subject,
+        "html": html
+    }
+    if attachment:
+        params["attachments"] = [{
+            "filename": attachment["filename"],
+            "content": base64.b64encode(attachment["content"]).decode()
+        }]
+    await asyncio.to_thread(resend.Emails.send, params)
+    return "resend"
+
+
+class EmailSettingsIn(BaseModel):
+    smtp_host: str
+    smtp_port: int = 587
+    smtp_user: EmailStr
+    smtp_password: str
+    sender_name: Optional[str] = None
+
+
+@api_router.get("/settings/email")
+async def get_email_settings(request: Request):
+    user = await get_current_user(request)
+    owner = await get_workspace_owner(user)
+    owner_doc = await db.users.find_one({"user_id": owner["user_id"]}, {"_id": 0, "email_settings": 1})
+    es = (owner_doc or {}).get("email_settings")
+    if not es:
+        return {"configured": False}
+    return {
+        "configured": True,
+        "smtp_host": es["smtp_host"],
+        "smtp_port": es["smtp_port"],
+        "smtp_user": es["smtp_user"],
+        "sender_name": es.get("sender_name")
+    }
+
+
+@api_router.post("/settings/email")
+async def save_email_settings(settings_in: EmailSettingsIn, request: Request):
+    user = await get_current_user(request)
+    if is_team_member(user) and user.get("role") != "manager":
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    ws = workspace_of(user)
+    await db.users.update_one(
+        {"user_id": ws},
+        {"$set": {"email_settings": settings_in.model_dump()}}
+    )
+    return {"configured": True}
+
+
+@api_router.delete("/settings/email")
+async def delete_email_settings(request: Request):
+    user = await get_current_user(request)
+    if is_team_member(user) and user.get("role") != "manager":
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await db.users.update_one({"user_id": workspace_of(user)}, {"$unset": {"email_settings": ""}})
+    return {"configured": False}
+
+
+@api_router.post("/settings/email/test")
+async def test_email_settings(request: Request):
+    user = await get_current_user(request)
+    owner = await get_workspace_owner(user)
+    owner_doc = await db.users.find_one({"user_id": owner["user_id"]}, {"_id": 0})
+    es = (owner_doc or {}).get("email_settings")
+    if not es:
+        raise HTTPException(status_code=400, detail="Email not configured")
+    try:
+        await send_email_smtp(
+            es, owner_doc["email"],
+            "BizTime - בדיקת חיבור מייל / Email Connection Test",
+            "<p>החיבור עובד! המיילים מהמערכת יישלחו מהכתובת הזו.<br/>Your email connection works! System emails will be sent from this address.</p>"
+        )
+    except Exception as e:
+        logging.getLogger(__name__).error(f"SMTP test failed: {e}")
+        raise HTTPException(status_code=502, detail=f"SMTP test failed: {str(e)[:200]}")
+    return {"status": "sent", "to": owner_doc["email"]}
+
+
+# ============= OVERDUE INVOICE AUTOMATION =============
+
+ALERT_LABELS = {
+    "he": {
+        "subject": "התראת גבייה: חשבוניות באיחור",
+        "title": "חשבוניות שעברו את מועד התשלום",
+        "intro": "החשבוניות הבאות עברו את מועד התשלום ולא סומנו כשולמו:",
+        "client": "לקוח", "invoice": "חשבונית", "amount": "סכום", "due": "מועד תשלום",
+        "footer": "התראה אוטומטית ממערכת BizTime"
+    },
+    "en": {
+        "subject": "Collection Alert: Overdue Invoices",
+        "title": "Invoices Past Due Date",
+        "intro": "The following invoices are past their due date and have not been marked as paid:",
+        "client": "Client", "invoice": "Invoice", "amount": "Amount", "due": "Due Date",
+        "footer": "Automatic alert from BizTime"
+    }
+}
+
+
+def build_overdue_alert_html(invoices: list, clients_map: dict, lang: str) -> str:
+    labels = ALERT_LABELS.get(lang, ALERT_LABELS["he"])
+    direction = "rtl" if lang == "he" else "ltr"
+    align = "right" if lang == "he" else "left"
+    rows = ""
+    for inv in invoices:
+        symbol = CURRENCY_SYMBOLS.get(inv.get("currency", "ILS"), "")
+        client_name = clients_map.get(inv.get("client_id"), "-")
+        rows += f"""<tr>
+          <td style="padding:8px;border-bottom:1px solid #eee;">{client_name}</td>
+          <td style="padding:8px;border-bottom:1px solid #eee;">{inv['invoice_number']}</td>
+          <td style="padding:8px;border-bottom:1px solid #eee;font-weight:bold;">{symbol}{float(inv['amount']):,.2f}</td>
+          <td style="padding:8px;border-bottom:1px solid #eee;color:#dc2626;">{format_pdf_date(inv.get('due_date'))}</td>
+        </tr>"""
+    return f"""
+    <div dir="{direction}" style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;background:#f9fafb;padding:24px;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;overflow:hidden;">
+        <tr><td style="background:#dc2626;padding:18px 24px;">
+          <span style="color:#fff;font-size:20px;font-weight:bold;">⚠ {labels['title']}</span>
+        </td></tr>
+        <tr><td style="padding:24px;text-align:{align};">
+          <p style="color:#4b5563;font-size:14px;">{labels['intro']}</p>
+          <table width="100%" cellpadding="0" cellspacing="0" style="margin-top:12px;font-size:13px;text-align:{align};">
+            <tr style="background:#f3f4f6;">
+              <th style="padding:8px;">{labels['client']}</th><th style="padding:8px;">{labels['invoice']}</th>
+              <th style="padding:8px;">{labels['amount']}</th><th style="padding:8px;">{labels['due']}</th>
+            </tr>
+            {rows}
+          </table>
+        </td></tr>
+        <tr><td style="padding:12px 24px;border-top:1px solid #e5e7eb;text-align:center;">
+          <span style="font-size:11px;color:#9ca3af;">{labels['footer']}</span>
+        </td></tr>
+      </table>
+    </div>"""
+
+
+def parse_due(value) -> Optional[datetime]:
+    if not value:
+        return None
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value
+
+
+async def run_overdue_scan() -> dict:
+    now = datetime.now(timezone.utc)
+
+    candidates = await db.invoices.find(
+        {"status": {"$in": ["draft", "sent"]}, "due_date": {"$ne": None}}, {"_id": 0}
+    ).to_list(2000)
+    newly_overdue = [inv["invoice_id"] for inv in candidates
+                     if parse_due(inv.get("due_date")) and parse_due(inv["due_date"]) < now]
+    if newly_overdue:
+        await db.invoices.update_many(
+            {"invoice_id": {"$in": newly_overdue}},
+            {"$set": {"status": "overdue", "updated_at": now}}
+        )
+
+    pending = await db.invoices.find(
+        {"status": "overdue", "overdue_alert_sent": {"$ne": True}}, {"_id": 0}
+    ).to_list(1000)
+    by_workspace = {}
+    for inv in pending:
+        by_workspace.setdefault(inv["user_id"], []).append(inv)
+
+    alerts_sent = 0
+    for ws, invs in by_workspace.items():
+        owner = await db.users.find_one({"user_id": ws}, {"_id": 0})
+        if not owner:
+            continue
+        client_ids = list({i.get("client_id") for i in invs if i.get("client_id")})
+        clients = await db.clients.find(
+            {"client_id": {"$in": client_ids}}, {"_id": 0, "client_id": 1, "name": 1}).to_list(500)
+        clients_map = {c["client_id"]: c["name"] for c in clients}
+        lang = owner.get("language") if owner.get("language") in ALERT_LABELS else "he"
+        labels = ALERT_LABELS[lang]
+        html = build_overdue_alert_html(invs, clients_map, lang)
+
+        recipients = [owner["email"]]
+        managers = await db.users.find(
+            {"owner_id": ws, "role": "manager"}, {"_id": 0, "email": 1}).to_list(50)
+        recipients += [m["email"] for m in managers]
+
+        sent_any = False
+        for recipient in recipients:
+            try:
+                await send_business_email(owner, recipient, labels["subject"], html)
+                alerts_sent += 1
+                sent_any = True
+            except Exception as e:
+                logging.getLogger(__name__).error(f"Overdue alert to {recipient} failed: {e}")
+        if sent_any:
+            await db.invoices.update_many(
+                {"invoice_id": {"$in": [i["invoice_id"] for i in invs]}},
+                {"$set": {"overdue_alert_sent": True}}
+            )
+
+    return {"marked_overdue": len(newly_overdue), "alerts_sent": alerts_sent}
+
+
+@api_router.post("/alerts/run-overdue-scan")
+async def trigger_overdue_scan(request: Request):
+    user = await get_current_user(request)
+    if is_team_member(user) and user.get("role") != "manager":
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    return await run_overdue_scan()
+
+
+async def overdue_scheduler():
+    while True:
+        try:
+            result = await run_overdue_scan()
+            if result["marked_overdue"] or result["alerts_sent"]:
+                logging.getLogger(__name__).info(f"Overdue scan: {result}")
+        except Exception as e:
+            logging.getLogger(__name__).error(f"Overdue scheduler error: {e}")
+        await asyncio.sleep(3600)
+
+
 # Include the router in the main app
 app.include_router(api_router)
 
@@ -1949,6 +2236,7 @@ async def register_paypal_webhook():
         await ensure_paypal_webhook()
     except Exception as e:
         logging.getLogger(__name__).error(f"Webhook registration error: {e}")
+    asyncio.create_task(overdue_scheduler())
 
 
 @app.on_event("shutdown")

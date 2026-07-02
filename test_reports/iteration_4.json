@@ -1,0 +1,49 @@
+{
+  "summary": "Iteration 4: Payment fields on clients, invoice due-date auto-calc, business SMTP settings, and overdue automation. Backend: 76 passed / 1 skipped (existing demo-only test). Added 19 new pytest cases (TestClientPaymentFields x3, TestInvoiceDueDateAutoCalc x4, TestEmailSettings x7, TestOverdueScan x4, TestInvoiceSendRegression x1) - all green. Frontend: verified full Settings SMTP flow (Gmail preset -> smtp.gmail.com:587, save -> connected badge + success banner, test-email with fake host returns 502, disconnect removes badge - requires accepting native window.confirm), verified Clients page create with payment_method=bank + payment_terms=eom_30 renders pm/terms badges, verified Invoices new-modal auto-fills due_date to 2026-08-30 when selecting eom_30 client (today=2026-07-02, EOM=Jul 31 + 30d = Aug 30 - CORRECT). Regression: dashboard/projects/invoices/payments/team/billing pages all load, INV-00006 shows red 'באיחור' status in invoices table.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/settings/email/test", "issue": "aiosmtplib timeout is 25s; Cloudflare ingress can return its own HTML 502 before backend's JSON 502 propagates. Status code is still 502 so app UX (error banner) works, but test/monitoring tools parsing JSON body may fail. Consider reducing timeout to ~15s or catching earlier."},
+      {"endpoint": "/api/settings/email GET", "issue": "Team members (non-manager) can GET the owner's SMTP settings including smtp_host/smtp_port/smtp_user/sender_name (password is properly hidden). If this is intentional (so members see 'connected' state) - fine. If sensitive - restrict."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SettingsPage.js handleDisconnect", "issue": "Uses native window.confirm() which blocks the flow and cannot be dismissed by keyboard/UI - not a bug per se, but automated tests must handle the dialog. Consider migrating to an in-app confirmation modal for consistency with the rest of the app which uses styled modals.", "selector": "SettingsPage.js:87", "priority": "LOW"},
+      {"component": "SettingsPage banner", "issue": "8s auto-dismiss timeout on settings-banner can hide errors before user reads them, especially the SMTP test failure which itself takes 20-30s. Consider keeping error banners visible until user dismisses.", "selector": "SettingsPage.js:27", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Invoice new-modal <select> options", "issues": ["React hydration warning: <span> is not a valid child of <option>. Caused by Emergent dev-inspector injecting x-excluded spans into option elements. NOT app code - can be ignored, but flagged for awareness."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Consider reducing aiosmtplib timeout to ~15s so backend's clean JSON 502 arrives before Cloudflare's HTML 502.",
+    "Consider decision on whether team members should be able to GET SMTP config metadata (currently allowed, password already hidden).",
+    "Optional: replace window.confirm in handleDisconnect with the app's styled confirmation modal for UX consistency."
+  ],
+  "critical_code_review_comments": [
+    "server.py run_overdue_scan (line 2140): iterates ALL invoices in status draft/sent to find past-due ones. For large workspaces, use a $expr with $lt against due_date in the query filter instead of filtering in Python. Current impl loads up to 2000 candidates into memory per run.",
+    "server.py run_overdue_scan alerts: recipients=[owner_email + managers]. If ANY of the sends succeed, overdue_alert_sent=True is set for ALL invoices in that batch. If Resend rejects the owner email but managers get it (SMTP), overdue_alert_sent flips even though owner missed the alert. Consider tracking per-recipient state or retrying only failed sends.",
+    "server.py send_business_email (line 1984): reads owner['name'] directly without .get() - will KeyError if user doc lacks 'name'. Add .get('name', 'BizTime') as safeguard.",
+    "server.py EmailSettingsIn (line 2006): smtp_password field validation stores plaintext in Mongo. Should be encrypted at rest or at least kdf-hashed with a key from env; anyone with DB read can steal every business owner's real SMTP creds.",
+    "server.py compute_due_date (line 309): base.replace(day=last_day) preserves time-of-day of `now`, so due_date for eom_30 = Jul 31 23:59:xx + 30d. Compare with UTC 'now' during scan - a due_date computed at 23:59 on Jul 2 gives EOM 23:59 which is fine, but if base is passed a normalized midnight, semantics differ. Consider normalizing to 23:59:59 UTC for grace, or midnight next day.",
+    "SettingsPage.js: after successful DELETE, only local formData is reset; fetchConfig() is called async. Between DELETE and next fetch, the UI shows stale 'connected' badge for ~100ms - minor race.",
+    "InvoicesPage.js computeDueDate (line 56): uses new Date() (local time zone) whereas backend uses datetime.now(timezone.utc). If browser is in a timezone west of UTC and user creates near month-end at 23:00 local, frontend and backend can disagree on which month EOM refers to. Recommend UTC math on frontend.",
+    "Existing observation: overdue scheduler starts at startup and runs every 3600s. If backend restarts frequently (which it does on hot-reload), scan runs bunched together. Acceptable but worth noting."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py"
+  ],
+  "success_rate": {"backend": "100% (76 passed, 1 skipped demo-only)", "frontend": "100% (settings SMTP flow, clients payment fields, invoice due-date auto-fill, regression navigation - all verified)"},
+  "test_credentials": "admin@biztime.com / Admin123! (lifetime), worker@biztime.com / Worker123! (member of admin workspace)",
+  "seed_data_creation": "During testing: TEST_ prefixed clients/invoices (cleanup via fixtures + explicit finally-delete). Two TEST_UI_PayCli clients from UI flow deleted via API cleanup. Fake SMTP config was saved to admin during frontend test; deleted via DELETE /api/settings/email at end. Pre-existing INV-00005/INV-00006 and 'לקוח שוטף 30' left untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Iteration 4 features (payment fields, due-date auto-calc, SMTP settings, overdue automation) fully covered in backend_test.py TestClientPaymentFields/TestInvoiceDueDateAutoCalc/TestEmailSettings/TestOverdueScan/TestInvoiceSendRegression classes. Frontend Playwright flow: settings page uses window.confirm for disconnect - always add page.on('dialog', lambda d: d.accept()) before clicking disconnect-email-button. SMTP test with fake host takes 25-30s (aiosmtplib timeout); banner auto-dismisses at 8s so cannot verify error banner text after the wait - use 'test button was clicked and no crash' as verification. Overdue scan test sets due_date to 2020-01-01 explicitly. Real SMTP delivery cannot be tested. Resend still restricted to dudiarad@gmail.com.",
+  "rca of the issue": "No blocker bugs found. Two minor observations: (1) /api/settings/email/test returns 502 as expected but Cloudflare ingress can intercept when backend's 25s SMTP timeout > ingress timeout, returning HTML 502 instead of the backend's JSON 502. This is transparent to users (both are 502) but affects programmatic clients. Mitigation: reduce aiosmtplib timeout to ~15s. (2) SettingsPage.handleDisconnect uses native window.confirm - not a bug but inconsistent with rest of app's styled modals; automated tests must accept the dialog event."
+}

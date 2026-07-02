@@ -873,3 +873,338 @@ class TestBillingOwnerVsTeamMember:
         r = worker_session.post(f"{API}/billing/subscribe",
                                 json={"plan_key": "pro_monthly", "origin_url": "https://example.com"})
         assert r.status_code == 403, r.text
+
+
+
+# ============================================================================
+# ITERATION 4: Payment fields, invoice due-date auto-calc, SMTP settings, overdue automation
+# ============================================================================
+import calendar
+
+
+def _end_of_month(dt: datetime) -> datetime:
+    last = calendar.monthrange(dt.year, dt.month)[1]
+    return dt.replace(day=last, hour=dt.hour, minute=dt.minute, second=dt.second, microsecond=dt.microsecond)
+
+
+class TestClientPaymentFields:
+    """POST/PUT /api/clients with payment_method + payment_terms persists."""
+
+    def test_create_client_with_payment_fields(self, admin_session):
+        payload = {
+            "name": "TEST_PayCli_A",
+            "email": "a@t.com",
+            "payment_method": "bank",
+            "payment_terms": "eom_30"
+        }
+        r = admin_session.post(f"{API}/clients", json=payload)
+        assert r.status_code == 200, r.text
+        created = r.json()
+        cid = created["client_id"]
+        try:
+            assert created["payment_method"] == "bank"
+            assert created["payment_terms"] == "eom_30"
+            # GET verifies persistence
+            listing = admin_session.get(f"{API}/clients").json()
+            row = next((c for c in listing if c["client_id"] == cid), None)
+            assert row is not None
+            assert row["payment_method"] == "bank"
+            assert row["payment_terms"] == "eom_30"
+        finally:
+            admin_session.delete(f"{API}/clients/{cid}")
+
+    def test_update_client_payment_fields(self, admin_session):
+        c = admin_session.post(f"{API}/clients", json={"name": "TEST_PayCli_B"}).json()
+        cid = c["client_id"]
+        try:
+            r = admin_session.put(f"{API}/clients/{cid}", json={
+                "payment_method": "paypal",
+                "payment_terms": "immediate"
+            })
+            assert r.status_code == 200, r.text
+            assert r.json()["payment_method"] == "paypal"
+            assert r.json()["payment_terms"] == "immediate"
+            # GET verifies
+            row = next(x for x in admin_session.get(f"{API}/clients").json() if x["client_id"] == cid)
+            assert row["payment_method"] == "paypal"
+            assert row["payment_terms"] == "immediate"
+        finally:
+            admin_session.delete(f"{API}/clients/{cid}")
+
+    def test_client_accepts_arbitrary_payment_string(self, admin_session):
+        # No validation enforced - free-form string accepted
+        r = admin_session.post(f"{API}/clients", json={
+            "name": "TEST_PayCli_C", "payment_method": "bitcoin", "payment_terms": "next_year"
+        })
+        assert r.status_code == 200
+        created = r.json()
+        try:
+            assert created["payment_method"] == "bitcoin"
+            assert created["payment_terms"] == "next_year"
+        finally:
+            admin_session.delete(f"{API}/clients/{created['client_id']}")
+
+
+class TestInvoiceDueDateAutoCalc:
+    """Verify due_date auto-computed from client payment_terms when omitted."""
+
+    def test_due_date_eom_30(self, admin_session):
+        c = admin_session.post(f"{API}/clients", json={
+            "name": "TEST_DueCli_30", "payment_terms": "eom_30"
+        }).json()
+        try:
+            r = admin_session.post(f"{API}/invoices", json={
+                "client_id": c["client_id"], "amount": 100.0
+            })
+            assert r.status_code == 200, r.text
+            inv = r.json()
+            assert inv.get("due_date"), "due_date should be auto-set"
+            # Parse due_date
+            due = datetime.fromisoformat(inv["due_date"].replace("Z", "+00:00"))
+            now = datetime.now(timezone.utc)
+            expected = _end_of_month(now) + timedelta(days=30)
+            # Compare year/month/day (skip time precision)
+            assert (due.year, due.month, due.day) == (expected.year, expected.month, expected.day), \
+                f"expected {expected.date()}, got {due.date()}"
+            admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+        finally:
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_due_date_immediate(self, admin_session):
+        c = admin_session.post(f"{API}/clients", json={
+            "name": "TEST_DueCli_Now", "payment_terms": "immediate"
+        }).json()
+        try:
+            r = admin_session.post(f"{API}/invoices", json={
+                "client_id": c["client_id"], "amount": 100.0
+            })
+            inv = r.json()
+            assert inv.get("due_date")
+            due = datetime.fromisoformat(inv["due_date"].replace("Z", "+00:00"))
+            now = datetime.now(timezone.utc)
+            assert (due.year, due.month, due.day) == (now.year, now.month, now.day)
+            admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+        finally:
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_explicit_due_date_not_overridden(self, admin_session):
+        c = admin_session.post(f"{API}/clients", json={
+            "name": "TEST_DueCli_Explicit", "payment_terms": "eom_30"
+        }).json()
+        explicit = "2027-01-15T00:00:00+00:00"
+        try:
+            r = admin_session.post(f"{API}/invoices", json={
+                "client_id": c["client_id"], "amount": 100.0, "due_date": explicit
+            })
+            assert r.status_code == 200, r.text
+            inv = r.json()
+            due = datetime.fromisoformat(inv["due_date"].replace("Z", "+00:00"))
+            assert (due.year, due.month, due.day) == (2027, 1, 15)
+            admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+        finally:
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_no_terms_no_auto_due_date(self, admin_session):
+        c = admin_session.post(f"{API}/clients", json={"name": "TEST_DueCli_None"}).json()
+        try:
+            r = admin_session.post(f"{API}/invoices", json={
+                "client_id": c["client_id"], "amount": 100.0
+            })
+            inv = r.json()
+            assert inv.get("due_date") is None
+            admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+        finally:
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+
+class TestEmailSettings:
+    """SMTP settings CRUD + test endpoint + permissions."""
+
+    def _cleanup(self, admin_session):
+        admin_session.delete(f"{API}/settings/email")
+
+    def test_get_initial_returns_not_configured(self, admin_session):
+        # ensure clean state
+        self._cleanup(admin_session)
+        r = admin_session.get(f"{API}/settings/email")
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["configured"] is False
+
+    def test_save_settings_persists_but_hides_password(self, admin_session):
+        self._cleanup(admin_session)
+        try:
+            payload = {
+                "smtp_host": "smtp.example.com",
+                "smtp_port": 587,
+                "smtp_user": "sender@example.com",
+                "smtp_password": "secret_pw_123",
+                "sender_name": "TEST Business"
+            }
+            r = admin_session.post(f"{API}/settings/email", json=payload)
+            assert r.status_code == 200, r.text
+            assert r.json()["configured"] is True
+
+            # GET back should not include password
+            r = admin_session.get(f"{API}/settings/email")
+            assert r.status_code == 200
+            data = r.json()
+            assert data["configured"] is True
+            assert data["smtp_host"] == "smtp.example.com"
+            assert data["smtp_port"] == 587
+            assert data["smtp_user"] == "sender@example.com"
+            assert data["sender_name"] == "TEST Business"
+            assert "smtp_password" not in data, f"Password leaked: {data}"
+        finally:
+            self._cleanup(admin_session)
+
+    def test_delete_disconnects(self, admin_session):
+        # First save
+        admin_session.post(f"{API}/settings/email", json={
+            "smtp_host": "smtp.example.com", "smtp_port": 587,
+            "smtp_user": "s@e.com", "smtp_password": "pw"
+        })
+        # Delete
+        r = admin_session.delete(f"{API}/settings/email")
+        assert r.status_code == 200
+        assert r.json()["configured"] is False
+        # Verify GET
+        r = admin_session.get(f"{API}/settings/email")
+        assert r.json()["configured"] is False
+
+    def test_test_endpoint_fake_host_returns_502(self, admin_session):
+        # Save fake host so test endpoint can run
+        admin_session.post(f"{API}/settings/email", json={
+            "smtp_host": "nonexistent.smtp.invalid",
+            "smtp_port": 587,
+            "smtp_user": "sender@example.com",
+            "smtp_password": "bad_pw",
+            "sender_name": "TEST"
+        })
+        try:
+            r = admin_session.post(f"{API}/settings/email/test", timeout=60)
+            # Backend raises 502 with JSON detail; Cloudflare ingress may also return 502 (HTML) if SMTP timeout>ingress
+            assert r.status_code == 502, f"expected 502, got {r.status_code}: {r.text[:200]}"
+            # Body may be JSON (backend) or HTML (CF 502 timeout) - accept either
+            try:
+                body = r.json()
+                assert "detail" in body and body["detail"]
+            except Exception:
+                pass  # HTML body from CF timeout is acceptable - status is still 502
+        finally:
+            self._cleanup(admin_session)
+
+    def test_member_cannot_save_or_delete(self, worker_session):
+        r = worker_session.post(f"{API}/settings/email", json={
+            "smtp_host": "smtp.example.com", "smtp_port": 587,
+            "smtp_user": "x@x.com", "smtp_password": "pw"
+        })
+        assert r.status_code == 403
+        r = worker_session.delete(f"{API}/settings/email")
+        assert r.status_code == 403
+
+    def test_member_can_get_settings(self, worker_session):
+        # Members should be able to view (read) - they inherit owner's settings
+        r = worker_session.get(f"{API}/settings/email")
+        assert r.status_code == 200
+
+    def test_settings_require_auth(self):
+        assert requests.get(f"{API}/settings/email").status_code == 401
+        assert requests.post(f"{API}/settings/email", json={
+            "smtp_host": "x", "smtp_port": 587, "smtp_user": "x@x.com", "smtp_password": "y"
+        }).status_code == 401
+
+
+class TestOverdueScan:
+    """Overdue automation: mark past-due unpaid invoices as overdue, alerts once per invoice."""
+
+    def test_scan_marks_overdue_and_is_idempotent(self, admin_session):
+        # Setup: client + invoice with past due_date
+        c = admin_session.post(f"{API}/clients", json={
+            "name": "TEST_OverdueCli", "email": "od@t.com"
+        }).json()
+        inv = admin_session.post(f"{API}/invoices", json={
+            "client_id": c["client_id"], "amount": 250.0, "currency": "ILS",
+            "due_date": "2020-01-01T00:00:00+00:00"
+        }).json()
+        invoice_id = inv["invoice_id"]
+        # Mark invoice as 'sent' so scan will pick it up
+        admin_session.put(f"{API}/invoices/{invoice_id}", json={"status": "sent"})
+
+        try:
+            # First scan: should mark at least 1 overdue
+            r = admin_session.post(f"{API}/alerts/run-overdue-scan")
+            assert r.status_code == 200, r.text
+            data = r.json()
+            assert data["marked_overdue"] >= 1, f"expected >=1 marked, got {data}"
+            # alerts_sent may be 0 due to Resend restriction - do not assert exact count
+            assert "alerts_sent" in data
+            assert isinstance(data["alerts_sent"], int)
+
+            # Verify our invoice status changed to overdue
+            invs = admin_session.get(f"{API}/invoices").json()
+            our = next(i for i in invs if i["invoice_id"] == invoice_id)
+            assert our["status"] == "overdue", f"expected overdue, got {our['status']}"
+
+            # Second scan: should NOT re-mark this one (marked_overdue could still be >0 if
+            # OTHER pre-existing sent invoices are past due, but our test invoice must remain overdue)
+            r2 = admin_session.post(f"{API}/alerts/run-overdue-scan")
+            assert r2.status_code == 200
+            # And status is still overdue
+            invs = admin_session.get(f"{API}/invoices").json()
+            our = next(i for i in invs if i["invoice_id"] == invoice_id)
+            assert our["status"] == "overdue"
+        finally:
+            admin_session.delete(f"{API}/invoices/{invoice_id}")
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_paid_invoice_not_marked_overdue(self, admin_session):
+        c = admin_session.post(f"{API}/clients", json={"name": "TEST_OverdueCliPaid"}).json()
+        inv = admin_session.post(f"{API}/invoices", json={
+            "client_id": c["client_id"], "amount": 100.0,
+            "due_date": "2020-01-01T00:00:00+00:00"
+        }).json()
+        invoice_id = inv["invoice_id"]
+        admin_session.put(f"{API}/invoices/{invoice_id}", json={"status": "paid"})
+        try:
+            r = admin_session.post(f"{API}/alerts/run-overdue-scan")
+            assert r.status_code == 200
+            invs = admin_session.get(f"{API}/invoices").json()
+            our = next(i for i in invs if i["invoice_id"] == invoice_id)
+            assert our["status"] == "paid", "paid invoice should never be marked overdue"
+        finally:
+            admin_session.delete(f"{API}/invoices/{invoice_id}")
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_scan_requires_auth(self):
+        r = requests.post(f"{API}/alerts/run-overdue-scan")
+        assert r.status_code == 401
+
+    def test_scan_forbidden_for_member(self, worker_session):
+        r = worker_session.post(f"{API}/alerts/run-overdue-scan")
+        assert r.status_code == 403
+
+
+class TestInvoiceSendRegression:
+    """Regression: /invoices/{id}/send should still work via Resend fallback."""
+
+    def test_send_invoice_returns_sent_channel(self, admin_session):
+        # Use dudiarad@gmail.com to avoid Resend restriction
+        c = admin_session.post(f"{API}/clients", json={
+            "name": "TEST_SendReg", "email": "dudiarad@gmail.com"
+        }).json()
+        inv = admin_session.post(f"{API}/invoices", json={
+            "client_id": c["client_id"], "amount": 42.0, "currency": "ILS"
+        }).json()
+        try:
+            # Make sure no SMTP is set so Resend fallback is used
+            admin_session.delete(f"{API}/settings/email")
+            r = admin_session.post(f"{API}/invoices/{inv['invoice_id']}/send", json={"lang": "he"})
+            assert r.status_code == 200, r.text
+            data = r.json()
+            assert data["status"] == "sent"
+            assert data["channel"] == "resend"
+            assert data["to"] == "dudiarad@gmail.com"
+        finally:
+            admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
