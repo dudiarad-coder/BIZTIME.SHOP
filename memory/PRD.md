@@ -43,6 +43,12 @@
 - מודל תשלום ב-UI: כפתור "שלם" לחשבוניות לא-שולמו, מודל עם פירוט + הודעת דמו
 - **עמוד היסטוריית תשלומים** (`/payments`, PaymentsPage.js): כרטיסי סיכום (סה"כ התקבל, הושלמו, ממתינים) + טבלת עסקאות עם חשבונית/לקוח/סכום/אמצעי/סטטוס. פריט תפריט "תשלומים" ב-sidebar. נבדק בהצלחה עם screenshot (02/07/2026)
 
+### PayPal LIVE connected (02/07/2026, session 2)
+- המשתמש סיפק מפתחות Live - אומתו מול api-m.paypal.com (200, app_id APP-5NH7181437777684Y)
+- backend/.env: PAYPAL_MODE="live" + מפתחות Live. מפתחות Sandbox הוחלפו (Sandbox: Ab_SNW... נשמר בהיסטוריית הצ'אט אם צריך לחזור לבדיקות)
+- אומת: config מחזיר mode=live, create-order יוצר הזמנה אמיתית עם approve_url ל-paypal.com
+- תשלומים אמיתיים מגיעים לחשבון PayPal של המשתמש (dudiarad@gmail.com)
+
 ### PayPal Sandbox connected (02/07/2026, session 2)
 - המשתמש סיפק מפתחות Sandbox אמיתיים - אומתו מול API של PayPal (sandbox=200, live=401)
 - המפתחות נשמרו ב-backend/.env (PAYPAL_CLIENT_ID/SECRET, PAYPAL_MODE=sandbox)
@@ -70,7 +76,7 @@
 ## Prioritized Backlog
 
 ### P0
-- (הושלם 02/07) ~~מפתחות PayPal~~ - Sandbox מחובר. נותר: מעבר ל-Live כשהמשתמש יביא מפתחות Live (PAYPAL_MODE="live")
+- (הושלם 02/07) PayPal LIVE מחובר ופעיל - תשלומים אמיתיים לחשבון המשתמש
 
 ### P1
 - שליחת חשבוניות במייל (SendGrid/Resend - המשתמש אמר "נטפל בזה אחר כך", אין מפתח עדיין)
