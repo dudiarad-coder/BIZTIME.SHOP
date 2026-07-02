@@ -822,7 +822,7 @@ async def get_dashboard_stats(request: Request):
     total_clients = await db.clients.count_documents({"user_id": user_id})
     
     # Calculate revenue
-    invoices = await db.invoices.find({"user_id": user_id}, {"_id": 0}).to_list(1000)
+    invoices = await db.invoices.find({"user_id": user_id}, {"_id": 0, "amount": 1, "status": 1}).to_list(1000)
     total_revenue = sum(inv["amount"] for inv in invoices if inv["status"] == "paid")
     pending_revenue = sum(inv["amount"] for inv in invoices if inv["status"] in ["draft", "sent"])
     
@@ -1301,8 +1301,10 @@ async def get_team(request: Request):
     user = await get_current_user(request)
     ws = workspace_of(user)
 
-    owner = await db.users.find_one({"user_id": ws}, {"_id": 0})
-    members = await db.users.find({"owner_id": ws}, {"_id": 0}).to_list(200)
+    owner = await db.users.find_one(
+        {"user_id": ws}, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "role": 1, "created_at": 1})
+    members = await db.users.find(
+        {"owner_id": ws}, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "role": 1, "created_at": 1}).to_list(200)
 
     result = []
     if owner:
