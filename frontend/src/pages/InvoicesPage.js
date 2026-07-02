@@ -151,7 +151,8 @@ const InvoicesPage = () => {
       fetchAll();
     } catch (error) {
       console.error('Failed to send email:', error);
-      showBanner('error', t('email.failed'));
+      const detail = error.response?.data?.detail;
+      showBanner('error', detail === 'Business email not connected' ? t('email.notConnected') : t('email.failed'));
     } finally {
       setSendingId(null);
     }

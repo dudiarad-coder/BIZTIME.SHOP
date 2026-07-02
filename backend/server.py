@@ -16,7 +16,6 @@ import asyncio
 import base64
 import math
 import calendar
-import resend
 import aiosmtplib
 from cryptography.fernet import Fernet
 from email.mime.multipart import MIMEMultipart
@@ -1209,9 +1208,6 @@ async def get_invoice_pdf(invoice_id: str, request: Request, lang: str = "he"):
 
 # ============= INVOICE EMAIL =============
 
-resend.api_key = os.environ.get("RESEND_API_KEY", "")
-SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "onboarding@resend.dev")
-
 EMAIL_LABELS = {
     "he": {
         "subject": "חשבונית", "greeting": "שלום", "intro": "מצורפת חשבונית מספר",
@@ -1292,6 +1288,8 @@ async def send_invoice_email(invoice_id: str, send_req: SendInvoiceRequest, requ
     labels = EMAIL_LABELS[lang]
     owner = await get_workspace_owner(user)
     owner_doc = await db.users.find_one({"user_id": owner["user_id"]}, {"_id": 0})
+    if not ((owner_doc or {}).get("email_settings") or {}).get("smtp_host"):
+        raise HTTPException(status_code=400, detail="Business email not connected")
 
     try:
         channel = await send_business_email(
@@ -1999,25 +1997,12 @@ async def send_email_smtp(settings: dict, to: str, subject: str, html: str, atta
 
 
 async def send_business_email(owner: dict, to: str, subject: str, html: str, attachment: dict = None) -> str:
-    """Send from the business's own SMTP if connected, otherwise fall back to Resend."""
+    """Send from the business's own connected SMTP email only."""
     es = owner.get("email_settings")
-    if es and es.get("smtp_host"):
-        await send_email_smtp(es, to, subject, html, attachment)
-        return "smtp"
-    params = {
-        "from": f"{owner.get('name', 'BizTime')} - BizTime <{SENDER_EMAIL}>",
-        "reply_to": [owner["email"]],
-        "to": [to],
-        "subject": subject,
-        "html": html
-    }
-    if attachment:
-        params["attachments"] = [{
-            "filename": attachment["filename"],
-            "content": base64.b64encode(attachment["content"]).decode()
-        }]
-    await asyncio.to_thread(resend.Emails.send, params)
-    return "resend"
+    if not (es and es.get("smtp_host")):
+        raise HTTPException(status_code=400, detail="Business email not connected")
+    await send_email_smtp(es, to, subject, html, attachment)
+    return "smtp"
 
 
 class EmailSettingsIn(BaseModel):
@@ -2182,6 +2167,8 @@ async def run_overdue_scan() -> dict:
         owner = await db.users.find_one({"user_id": ws}, {"_id": 0})
         if not owner:
             continue
+        if not (owner.get("email_settings") or {}).get("smtp_host"):
+            continue  # business email not connected - skip alerts, invoices stay flagged for retry
         client_ids = list({i.get("client_id") for i in invs if i.get("client_id")})
         clients = await db.clients.find(
             {"client_id": {"$in": client_ids}}, {"_id": 0, "client_id": 1, "name": 1}).to_list(500)

@@ -78,6 +78,12 @@
 - CTA "התחל 3 ימים חינם" בכל כרטיס → /register; הערת "ללא כרטיס אשראי"
 - i18n: landing.pricing* ב-6 שפות; נבדק בדפדפן (מחירים, toggle, ניווט CTA)
 
+### Resend REMOVED (02/07/2026, session 2 - בקשת המשתמש)
+- המשתמש ביקש להסיר את Resend כדי שחשבוניות של עסקים אחרים לא יגיעו למייל שלו
+- כל שליחת מייל (חשבוניות + התראות גבייה) עוברת **אך ורק** דרך ה-SMTP העסקי שהעסק חיבר בהגדרות
+- ללא מייל מחובר: שליחת חשבונית → 400 "Business email not connected" + הודעה ב-UI המפנה להגדרות (email.notConnected ב-6 שפות); סורק האיחורים מדלג בשקט (retry אוטומטי אחרי חיבור)
+- הוסרו: RESEND_API_KEY ו-SENDER_EMAIL מ-.env, חבילת resend, כל הקוד הקשור. אומת ב-curl
+
 ### Phase 6 - Business Email + Collection Automation (02/07/2026, session 2)
 - **גישת המשתמש**: לא שולחים תזכורות ללקוחות הקצה - שולחים התראה לבעל העסק/אחראי גבייה; העסק קובע תנאי גבייה בכרטיס הלקוח
 - **כרטיס לקוח**: payment_method (bank/paypal/credit/cash/check/other) + payment_terms (immediate/eom/eom_30/eom_60/eom_90) - יצירה+עריכה+תגיות בתצוגה
@@ -147,6 +153,6 @@
 
 ## Known Notes
 - PayPal במצב LIVE - כסף אמיתי! אין לאשר checkout בבדיקות
-- מיילים נשלחים רק ל-dudiarad@gmail.com עד אימות דומיין ב-Resend
+- Resend הוסר לחלוטין (בקשת המשתמש) - מיילים רק דרך SMTP עסקי מחובר
 - אזהרת hydration של <span> בתוך <option> - instrumentation של הסביבה, לא באג באפליקציה
 
