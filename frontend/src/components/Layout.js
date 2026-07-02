@@ -7,6 +7,7 @@ import {
   Briefcase,
   Users,
   FileText,
+  CreditCard,
   Settings,
   LogOut,
   Menu,
@@ -35,7 +36,8 @@ const Layout = ({ children }) => {
     { icon: LayoutDashboard, label: t('dashboard'), path: '/dashboard', testId: 'nav-dashboard' },
     { icon: Briefcase, label: t('projects'), path: '/projects', testId: 'nav-projects' },
     { icon: Users, label: t('clients'), path: '/clients', testId: 'nav-clients' },
-    { icon: FileText, label: t('invoices'), path: '/invoices', testId: 'nav-invoices' }
+    { icon: FileText, label: t('invoices'), path: '/invoices', testId: 'nav-invoices' },
+    { icon: CreditCard, label: t('payments'), path: '/payments', testId: 'nav-payments' }
   ];
 
   return (

@@ -13,6 +13,7 @@ import ProjectsPage from "./pages/ProjectsPage";
 import ClientsPage from "./pages/ClientsPage";
 import InvoicesPage from "./pages/InvoicesPage";
 import PaymentReturnPage from "./pages/PaymentReturnPage";
+import PaymentsPage from "./pages/PaymentsPage";
 
 // Router component to handle session_id detection
 function AppRouter() {
@@ -64,6 +65,14 @@ function AppRouter() {
         }
       />
 
+      <Route
+        path="/payments"
+        element={
+          <ProtectedRoute>
+            <PaymentsPage />
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/payments/return"
         element={
