@@ -43,8 +43,15 @@
 - מודל תשלום ב-UI: כפתור "שלם" לחשבוניות לא-שולמו, מודל עם פירוט + הודעת דמו
 - **עמוד היסטוריית תשלומים** (`/payments`, PaymentsPage.js): כרטיסי סיכום (סה"כ התקבל, הושלמו, ממתינים) + טבלת עסקאות עם חשבונית/לקוח/סכום/אמצעי/סטטוס. פריט תפריט "תשלומים" ב-sidebar. נבדק בהצלחה עם screenshot (02/07/2026)
 
-### Phase 3 - Multi-language (02/07/2026, session 2)
-- נוספו 4 שפות: רוסית (ru), סינית (zh), הינדי (hi), תאית (th) - תרגום מלא של כל המפתחות ב-i18n.js
+### PayPal Sandbox connected (02/07/2026, session 2)
+- המשתמש סיפק מפתחות Sandbox אמיתיים - אומתו מול API של PayPal (sandbox=200, live=401)
+- המפתחות נשמרו ב-backend/.env (PAYPAL_CLIENT_ID/SECRET, PAYPAL_MODE=sandbox)
+- config מחזיר mode=sandbox; create-order יוצר הזמנה אמיתית עם approve_url ל-sandbox.paypal.com
+- נבדק E2E מה-UI: לחיצה על "שלם" → מודל → הפניה לדף checkout אמיתי של PayPal Sandbox
+- להשלמת תשלום מלא נדרש חשבון קונה sandbox (developer.paypal.com > Testing Tools > Sandbox Accounts)
+- למעבר ל-live: להחליף מפתחות ל-Live ולשנות PAYPAL_MODE="live"
+
+### Phase 3 - Multi-language (02/07/2026, session 2)- נוספו 4 שפות: רוסית (ru), סינית (zh), הינדי (hi), תאית (th) - תרגום מלא של כל המפתחות ב-i18n.js
 - קומפוננטת LanguageSelector (components/LanguageSelector.js) - dropdown של 6 שפות בשמות מקוריים, משולבת ב-Layout (sidebar), Login, Register, Landing
 - בחירת שפה נשמרת ב-localStorage (biztime_lang) ונטענת באתחול
 - RTL רק לעברית; שאר השפות LTR אוטומטית
@@ -63,7 +70,7 @@
 ## Prioritized Backlog
 
 ### P0
-- קבלת מפתחות PayPal אמיתיים מהמשתמש (developer.paypal.com) → עדכון PAYPAL_CLIENT_ID/SECRET/MODE ב-backend/.env
+- (הושלם 02/07) ~~מפתחות PayPal~~ - Sandbox מחובר. נותר: מעבר ל-Live כשהמשתמש יביא מפתחות Live (PAYPAL_MODE="live")
 
 ### P1
 - שליחת חשבוניות במייל (SendGrid/Resend - המשתמש אמר "נטפל בזה אחר כך", אין מפתח עדיין)
