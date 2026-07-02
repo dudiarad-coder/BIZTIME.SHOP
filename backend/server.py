@@ -1798,6 +1798,131 @@ async def billing_cancel(request: Request):
     return {"status": "cancelled"}
 
 
+# ============= PAYPAL WEBHOOKS =============
+
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "")
+
+WEBHOOK_EVENT_TYPES = [
+    "BILLING.SUBSCRIPTION.ACTIVATED",
+    "BILLING.SUBSCRIPTION.CANCELLED",
+    "BILLING.SUBSCRIPTION.SUSPENDED",
+    "BILLING.SUBSCRIPTION.EXPIRED",
+    "BILLING.SUBSCRIPTION.PAYMENT.FAILED",
+    "PAYMENT.SALE.COMPLETED"
+]
+
+DOWNGRADE_EVENTS = {
+    "BILLING.SUBSCRIPTION.CANCELLED",
+    "BILLING.SUBSCRIPTION.SUSPENDED",
+    "BILLING.SUBSCRIPTION.EXPIRED"
+}
+
+
+async def ensure_paypal_webhook():
+    if not (paypal_configured() and PUBLIC_BASE_URL):
+        return
+    url = f"{PUBLIC_BASE_URL}/api/webhooks/paypal"
+    cfg = await db.paypal_config.find_one({"key": "webhook"}, {"_id": 0})
+    if cfg and cfg.get("url") == url:
+        return
+    token = await get_paypal_token()
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    async with httpx.AsyncClient() as http:
+        resp = await http.get(f"{PAYPAL_BASE}/v1/notifications/webhooks", headers=headers)
+        existing = next((h for h in resp.json().get("webhooks", []) if h.get("url") == url), None) if resp.status_code == 200 else None
+        if existing:
+            webhook_id = existing["id"]
+        else:
+            resp = await http.post(
+                f"{PAYPAL_BASE}/v1/notifications/webhooks",
+                headers=headers,
+                json={"url": url, "event_types": [{"name": n} for n in WEBHOOK_EVENT_TYPES]}
+            )
+            if resp.status_code not in (200, 201):
+                logging.getLogger(__name__).error(f"PayPal webhook registration failed: {resp.text}")
+                return
+            webhook_id = resp.json()["id"]
+    await db.paypal_config.update_one(
+        {"key": "webhook"},
+        {"$set": {"paypal_id": webhook_id, "url": url}},
+        upsert=True
+    )
+    logging.getLogger(__name__).info(f"PayPal webhook registered: {webhook_id} -> {url}")
+
+
+@api_router.post("/webhooks/paypal")
+async def paypal_webhook(request: Request):
+    body = await request.json()
+    cfg = await db.paypal_config.find_one({"key": "webhook"}, {"_id": 0})
+    if not cfg:
+        raise HTTPException(status_code=400, detail="Webhook not configured")
+
+    token = await get_paypal_token()
+    async with httpx.AsyncClient() as http:
+        resp = await http.post(
+            f"{PAYPAL_BASE}/v1/notifications/verify-webhook-signature",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={
+                "transmission_id": request.headers.get("paypal-transmission-id"),
+                "transmission_time": request.headers.get("paypal-transmission-time"),
+                "cert_url": request.headers.get("paypal-cert-url"),
+                "auth_algo": request.headers.get("paypal-auth-algo"),
+                "transmission_sig": request.headers.get("paypal-transmission-sig"),
+                "webhook_id": cfg["paypal_id"],
+                "webhook_event": body
+            }
+        )
+    if resp.status_code != 200 or resp.json().get("verification_status") != "SUCCESS":
+        raise HTTPException(status_code=400, detail="Invalid webhook signature")
+
+    event_type = body.get("event_type", "")
+    resource = body.get("resource", {}) or {}
+    resource_id = resource.get("id")
+    now = datetime.now(timezone.utc).isoformat()
+
+    await db.webhook_events.insert_one({
+        "event_id": body.get("id"),
+        "event_type": event_type,
+        "resource_id": resource_id,
+        "received_at": now
+    })
+
+    if event_type in DOWNGRADE_EVENTS and resource_id:
+        user_doc = await db.users.find_one({"paypal_subscription_id": resource_id}, {"_id": 0})
+        if user_doc:
+            await db.users.update_one(
+                {"user_id": user_doc["user_id"]},
+                {"$set": {"plan": "trial", "trial_ends_at": now},
+                 "$unset": {"paypal_subscription_id": "", "plan_key": ""}}
+            )
+            logging.getLogger(__name__).info(f"Downgraded user {user_doc['user_id']} due to {event_type}")
+        await db.app_purchases.update_one(
+            {"paypal_subscription_id": resource_id},
+            {"$set": {"status": event_type.split(".")[-1].lower(), "updated_at": now}}
+        )
+
+    elif event_type == "BILLING.SUBSCRIPTION.PAYMENT.FAILED" and resource_id:
+        await db.app_purchases.update_one(
+            {"paypal_subscription_id": resource_id},
+            {"$set": {"last_payment_failed_at": now}}
+        )
+
+    elif event_type == "BILLING.SUBSCRIPTION.ACTIVATED" and resource_id:
+        purchase = await db.app_purchases.find_one({"paypal_subscription_id": resource_id}, {"_id": 0})
+        if purchase and purchase.get("status") != "active":
+            await db.app_purchases.update_one(
+                {"paypal_subscription_id": resource_id},
+                {"$set": {"status": "active", "activated_at": now}}
+            )
+            await db.users.update_one(
+                {"user_id": purchase["user_id"]},
+                {"$set": {"plan": purchase["tier"], "plan_key": purchase["plan_key"],
+                          "paypal_subscription_id": resource_id}}
+            )
+
+    return {"status": "ok"}
+
+
 # Include the router in the main app
 app.include_router(api_router)
 
@@ -1815,6 +1940,14 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+@app.on_event("startup")
+async def register_paypal_webhook():
+    try:
+        await ensure_paypal_webhook()
+    except Exception as e:
+        logging.getLogger(__name__).error(f"Webhook registration error: {e}")
+
 
 @app.on_event("shutdown")
 async def shutdown_db_client():

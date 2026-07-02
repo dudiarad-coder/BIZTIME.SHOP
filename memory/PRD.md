@@ -66,6 +66,13 @@
 - נבדק: iteration_3.json - 57 בדיקות backend + כל זרימות ה-UI עברו 100%
 - 🐛 תוקן ע"י סוכן הבדיקות: import חסר של LanguageSelector ב-RegisterPage (גרם לעמוד הרשמה ריק)
 
+### PayPal Webhooks (02/07/2026, session 2)
+- רישום webhook אוטומטי ב-startup (ensure_paypal_webhook, idempotent לפי URL; PUBLIC_BASE_URL ב-backend/.env; webhook_id נשמר ב-db.paypal_config)
+- POST /api/webhooks/paypal: אימות חתימה מול verify-webhook-signature (זיוף → 400), כל אירוע נשמר ב-db.webhook_events
+- אירועים: CANCELLED/SUSPENDED/EXPIRED → הדרגת המשתמש (plan=trial שפג + הסרת subscription); PAYMENT.FAILED → סימון ברכישה; ACTIVATED → הפעלת plan (גיבוי ל-confirm שהוחמץ)
+- נבדק E2E עם סימולטור האירועים הרשמי של PayPal: אירוע CANCELLED חתום → משתמש pro הודרג אוטומטית ✅
+- ⚠️ לאחר Deploy לדומיין קבוע: לעדכן PUBLIC_BASE_URL - ה-webhook יירשם מחדש אוטומטית ב-startup
+
 ### Landing Pricing Section (02/07/2026, session 2)
 - מדור תמחור בדף הנחיתה: 3 כרטיסים (Pro/Business/Lifetime), מתג חודשי/שנתי, Business מודגש
 - CTA "התחל 3 ימים חינם" בכל כרטיס → /register; הערת "ללא כרטיס אשראי"
@@ -111,7 +118,6 @@
 ## Prioritized Backlog
 
 ### P1 (production hardening)
-- PayPal Webhooks למחזור חיי מנוי (ביטול דרך PayPal, כשל חיוב → הורדת plan אוטומטית)
 - ביטול מנוי עם grace period עד סוף תקופת החיוב (כרגע ביטול = חסימה מיידית)
 - ניקוי רשומות app_purchases ישנות בסטטוס created (>24h)
 - אימות דומיין ב-Resend (המשתמש דחה בינתיים - agamis.net לא מאומת, מוגבל למייל בעל החשבון)
