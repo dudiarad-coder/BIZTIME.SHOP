@@ -12,6 +12,8 @@ import uuid
 from datetime import datetime, timezone, timedelta
 import bcrypt
 import httpx
+from weasyprint import HTML as WeasyHTML
+from starlette.concurrency import run_in_threadpool
 
 
 ROOT_DIR = Path(__file__).parent
@@ -740,6 +742,338 @@ async def get_dashboard_stats(request: Request):
         pending_revenue=pending_revenue,
         total_invoices=total_invoices,
         paid_invoices=paid_invoices
+    )
+
+
+# ============= PAYPAL PAYMENTS =============
+
+PAYPAL_CLIENT_ID = os.environ.get("PAYPAL_CLIENT_ID", "")
+PAYPAL_CLIENT_SECRET = os.environ.get("PAYPAL_CLIENT_SECRET", "")
+PAYPAL_MODE = os.environ.get("PAYPAL_MODE", "sandbox")
+PAYPAL_BASE = "https://api-m.paypal.com" if PAYPAL_MODE == "live" else "https://api-m.sandbox.paypal.com"
+
+
+def paypal_configured() -> bool:
+    return bool(PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET)
+
+
+async def get_paypal_token() -> str:
+    async with httpx.AsyncClient() as http:
+        resp = await http.post(
+            f"{PAYPAL_BASE}/v1/oauth2/token",
+            auth=(PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET),
+            data={"grant_type": "client_credentials"}
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=502, detail="PayPal authentication failed")
+        return resp.json()["access_token"]
+
+
+class CreateOrderRequest(BaseModel):
+    invoice_id: str
+    origin_url: str
+
+
+class CaptureOrderRequest(BaseModel):
+    order_id: str
+
+
+@api_router.get("/payments/config")
+async def get_payments_config(request: Request):
+    await get_current_user(request)
+    mode = PAYPAL_MODE if paypal_configured() else "demo"
+    return {"mode": mode, "provider": "paypal"}
+
+
+@api_router.post("/payments/paypal/create-order")
+async def create_paypal_order(order_req: CreateOrderRequest, request: Request):
+    user = await get_current_user(request)
+
+    invoice = await db.invoices.find_one(
+        {"invoice_id": order_req.invoice_id, "user_id": user["user_id"]},
+        {"_id": 0}
+    )
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    if invoice["status"] == "paid":
+        raise HTTPException(status_code=400, detail="Invoice already paid")
+
+    amount = float(invoice["amount"])
+    currency = invoice.get("currency", "ILS")
+    now = datetime.now(timezone.utc)
+
+    if not paypal_configured():
+        # Demo mode - simulated payment flow
+        order_id = f"DEMO-{uuid.uuid4().hex[:16].upper()}"
+        await db.payment_transactions.insert_one({
+            "payment_id": f"pay_{uuid.uuid4().hex[:12]}",
+            "user_id": user["user_id"],
+            "invoice_id": invoice["invoice_id"],
+            "provider": "paypal",
+            "mode": "demo",
+            "paypal_order_id": order_id,
+            "amount": amount,
+            "currency": currency,
+            "status": "created",
+            "created_at": now.isoformat(),
+            "updated_at": now.isoformat()
+        })
+        return {"demo": True, "order_id": order_id, "amount": amount, "currency": currency}
+
+    token = await get_paypal_token()
+    async with httpx.AsyncClient() as http:
+        resp = await http.post(
+            f"{PAYPAL_BASE}/v2/checkout/orders",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={
+                "intent": "CAPTURE",
+                "purchase_units": [{
+                    "reference_id": invoice["invoice_id"],
+                    "description": f"Invoice {invoice['invoice_number']}",
+                    "amount": {"currency_code": currency, "value": f"{amount:.2f}"}
+                }],
+                "application_context": {
+                    "brand_name": "BizTime",
+                    "user_action": "PAY_NOW",
+                    "return_url": f"{order_req.origin_url}/payments/return",
+                    "cancel_url": f"{order_req.origin_url}/invoices"
+                }
+            }
+        )
+    if resp.status_code not in (200, 201):
+        logging.getLogger(__name__).error(f"PayPal order creation failed: {resp.text}")
+        raise HTTPException(status_code=502, detail="PayPal order creation failed")
+
+    order = resp.json()
+    approve_url = next(
+        (link["href"] for link in order.get("links", []) if link.get("rel") in ("approve", "payer-action")),
+        None
+    )
+    await db.payment_transactions.insert_one({
+        "payment_id": f"pay_{uuid.uuid4().hex[:12]}",
+        "user_id": user["user_id"],
+        "invoice_id": invoice["invoice_id"],
+        "provider": "paypal",
+        "mode": PAYPAL_MODE,
+        "paypal_order_id": order["id"],
+        "amount": amount,
+        "currency": currency,
+        "status": "created",
+        "created_at": now.isoformat(),
+        "updated_at": now.isoformat()
+    })
+    return {"demo": False, "order_id": order["id"], "approve_url": approve_url}
+
+
+@api_router.post("/payments/paypal/capture-order")
+async def capture_paypal_order(capture_req: CaptureOrderRequest, request: Request):
+    user = await get_current_user(request)
+
+    txn = await db.payment_transactions.find_one(
+        {"paypal_order_id": capture_req.order_id, "user_id": user["user_id"]},
+        {"_id": 0}
+    )
+    if not txn:
+        raise HTTPException(status_code=404, detail="Payment not found")
+
+    if txn["status"] == "completed":
+        return {"status": "COMPLETED", "invoice_id": txn["invoice_id"], "already_captured": True}
+
+    now = datetime.now(timezone.utc)
+
+    if txn["mode"] == "demo":
+        capture_status = "COMPLETED"
+    else:
+        token = await get_paypal_token()
+        async with httpx.AsyncClient() as http:
+            resp = await http.post(
+                f"{PAYPAL_BASE}/v2/checkout/orders/{capture_req.order_id}/capture",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            )
+        if resp.status_code not in (200, 201):
+            logging.getLogger(__name__).error(f"PayPal capture failed: {resp.text}")
+            raise HTTPException(status_code=502, detail="PayPal capture failed")
+        capture_status = resp.json().get("status", "FAILED")
+
+    if capture_status == "COMPLETED":
+        await db.payment_transactions.update_one(
+            {"paypal_order_id": capture_req.order_id},
+            {"$set": {"status": "completed", "updated_at": now.isoformat()}}
+        )
+        await db.invoices.update_one(
+            {"invoice_id": txn["invoice_id"]},
+            {"$set": {"status": "paid", "updated_at": now}}
+        )
+    return {"status": capture_status, "invoice_id": txn["invoice_id"]}
+
+
+@api_router.get("/payments/transactions")
+async def get_payment_transactions(request: Request):
+    user = await get_current_user(request)
+    return await db.payment_transactions.find(
+        {"user_id": user["user_id"]}, {"_id": 0}
+    ).sort("created_at", -1).to_list(1000)
+
+
+# ============= INVOICE PDF =============
+
+PDF_LABELS = {
+    "he": {
+        "invoice": "חשבונית", "number": "מספר", "issue_date": "תאריך הנפקה",
+        "due_date": "תאריך לתשלום", "bill_to": "לכבוד", "from": "מאת",
+        "project": "פרויקט", "total": "סה\"כ לתשלום", "status": "סטטוס",
+        "notes": "הערות", "phone": "טלפון", "email": "אימייל",
+        "description": "תיאור", "quantity": "כמות", "price": "מחיר",
+        "statuses": {"draft": "טיוטה", "sent": "נשלחה", "paid": "שולמה", "overdue": "באיחור"},
+        "footer": "הופק באמצעות BizTime - ניהול משאבים וזמן לעסקים"
+    },
+    "en": {
+        "invoice": "Invoice", "number": "Number", "issue_date": "Issue Date",
+        "due_date": "Due Date", "bill_to": "Bill To", "from": "From",
+        "project": "Project", "total": "Total Due", "status": "Status",
+        "notes": "Notes", "phone": "Phone", "email": "Email",
+        "description": "Description", "quantity": "Qty", "price": "Price",
+        "statuses": {"draft": "Draft", "sent": "Sent", "paid": "Paid", "overdue": "Overdue"},
+        "footer": "Generated by BizTime - Resource & Time Management"
+    }
+}
+
+CURRENCY_SYMBOLS = {"ILS": "₪", "USD": "$", "EUR": "€"}
+
+
+def format_pdf_date(value):
+    if not value:
+        return "-"
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    return value.strftime("%d/%m/%Y")
+
+
+def build_invoice_html(invoice, client, project, user, lang):
+    labels = PDF_LABELS.get(lang, PDF_LABELS["he"])
+    is_rtl = lang == "he"
+    direction = "rtl" if is_rtl else "ltr"
+    symbol = CURRENCY_SYMBOLS.get(invoice.get("currency", "ILS"), invoice.get("currency", ""))
+    status_label = labels["statuses"].get(invoice["status"], invoice["status"])
+    status_colors = {"paid": "#16a34a", "sent": "#2563eb", "overdue": "#dc2626", "draft": "#6b7280"}
+    status_color = status_colors.get(invoice["status"], "#6b7280")
+
+    client_html = ""
+    if client:
+        parts = [f"<strong>{client['name']}</strong>"]
+        if client.get("company"):
+            parts.append(client["company"])
+        if client.get("email"):
+            parts.append(f"{labels['email']}: {client['email']}")
+        if client.get("phone"):
+            parts.append(f"{labels['phone']}: {client['phone']}")
+        if client.get("address"):
+            parts.append(client["address"])
+        client_html = "<br/>".join(parts)
+
+    items_html = ""
+    items = invoice.get("items") or []
+    if items:
+        rows = ""
+        for item in items:
+            desc = item.get("description") or item.get("name") or "-"
+            qty = item.get("quantity", 1)
+            price = item.get("price") or item.get("amount") or 0
+            rows += f"<tr><td>{desc}</td><td>{qty}</td><td>{symbol}{float(price):,.2f}</td></tr>"
+        items_html = f"""
+        <table class="items">
+            <thead><tr><th>{labels['description']}</th><th>{labels['quantity']}</th><th>{labels['price']}</th></tr></thead>
+            <tbody>{rows}</tbody>
+        </table>"""
+
+    project_html = f"<p><strong>{labels['project']}:</strong> {project['title']}</p>" if project else ""
+    notes_html = f"""<div class="notes"><strong>{labels['notes']}:</strong><br/>{invoice['notes']}</div>""" if invoice.get("notes") else ""
+
+    return f"""<!DOCTYPE html>
+<html dir="{direction}" lang="{lang}">
+<head><meta charset="utf-8"/>
+<style>
+    @page {{ size: A4; margin: 2cm; }}
+    body {{ font-family: 'FreeSans', sans-serif; color: #1f2937; font-size: 13px; direction: {direction}; }}
+    .header {{ display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #7c3aed; padding-bottom: 16px; margin-bottom: 24px; }}
+    .brand {{ font-size: 28px; font-weight: bold; color: #7c3aed; }}
+    .invoice-title {{ font-size: 22px; font-weight: bold; }}
+    .invoice-number {{ color: #6b7280; margin-top: 4px; }}
+    .meta {{ display: flex; justify-content: space-between; margin-bottom: 24px; }}
+    .meta .box {{ width: 48%; }}
+    .box h3 {{ font-size: 12px; text-transform: uppercase; color: #9ca3af; margin-bottom: 6px; }}
+    .dates {{ margin-bottom: 24px; }}
+    .dates p {{ margin: 2px 0; }}
+    .status {{ display: inline-block; padding: 4px 14px; border-radius: 999px; color: white; background: {status_color}; font-size: 12px; font-weight: bold; }}
+    table.items {{ width: 100%; border-collapse: collapse; margin: 16px 0; }}
+    table.items th {{ background: #f3f4f6; padding: 8px; text-align: {"right" if is_rtl else "left"}; font-size: 12px; }}
+    table.items td {{ padding: 8px; border-bottom: 1px solid #e5e7eb; }}
+    .total-box {{ background: #f5f3ff; border: 2px solid #7c3aed; border-radius: 8px; padding: 16px 24px; margin-top: 24px; display: flex; justify-content: space-between; align-items: center; }}
+    .total-box .label {{ font-size: 16px; font-weight: bold; }}
+    .total-box .value {{ font-size: 24px; font-weight: bold; color: #7c3aed; }}
+    .notes {{ margin-top: 24px; padding: 12px; background: #f9fafb; border-radius: 8px; color: #4b5563; }}
+    .footer {{ margin-top: 48px; padding-top: 12px; border-top: 1px solid #e5e7eb; text-align: center; color: #9ca3af; font-size: 11px; }}
+</style></head>
+<body>
+    <div class="header">
+        <div>
+            <div class="invoice-title">{labels['invoice']}</div>
+            <div class="invoice-number">{labels['number']}: {invoice['invoice_number']}</div>
+        </div>
+        <div class="brand">BizTime</div>
+    </div>
+    <div class="meta">
+        <div class="box">
+            <h3>{labels['from']}</h3>
+            <strong>{user['name']}</strong><br/>{user['email']}
+        </div>
+        <div class="box">
+            <h3>{labels['bill_to']}</h3>
+            {client_html or "-"}
+        </div>
+    </div>
+    <div class="dates">
+        <p><strong>{labels['issue_date']}:</strong> {format_pdf_date(invoice.get('issue_date'))}</p>
+        <p><strong>{labels['due_date']}:</strong> {format_pdf_date(invoice.get('due_date'))}</p>
+        <p><strong>{labels['status']}:</strong> <span class="status">{status_label}</span></p>
+    </div>
+    {project_html}
+    {items_html}
+    <div class="total-box">
+        <span class="label">{labels['total']}</span>
+        <span class="value">{symbol}{float(invoice['amount']):,.2f}</span>
+    </div>
+    {notes_html}
+    <div class="footer">{labels['footer']}</div>
+</body>
+</html>"""
+
+
+@api_router.get("/invoices/{invoice_id}/pdf")
+async def get_invoice_pdf(invoice_id: str, request: Request, lang: str = "he"):
+    user = await get_current_user(request)
+
+    invoice = await db.invoices.find_one(
+        {"invoice_id": invoice_id, "user_id": user["user_id"]},
+        {"_id": 0}
+    )
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+
+    client_doc = None
+    if invoice.get("client_id"):
+        client_doc = await db.clients.find_one({"client_id": invoice["client_id"]}, {"_id": 0})
+    project_doc = None
+    if invoice.get("project_id"):
+        project_doc = await db.projects.find_one({"project_id": invoice["project_id"]}, {"_id": 0})
+
+    html = build_invoice_html(invoice, client_doc, project_doc, user, lang if lang in PDF_LABELS else "he")
+    pdf_bytes = await run_in_threadpool(lambda: WeasyHTML(string=html).write_pdf())
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{invoice["invoice_number"]}.pdf"'}
     )
 
 

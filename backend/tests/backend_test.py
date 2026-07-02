@@ -224,3 +224,147 @@ class TestDashboard:
         # Cleanup
         admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
         admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+
+# ---------- Payments (PayPal demo mode) ----------
+class TestPayments:
+    def test_payments_config_requires_auth(self):
+        r = requests.get(f"{API}/payments/config")
+        assert r.status_code == 401
+
+    def test_payments_config_returns_demo(self, admin_session):
+        r = admin_session.get(f"{API}/payments/config")
+        assert r.status_code == 200
+        data = r.json()
+        assert data["provider"] == "paypal"
+        assert data["mode"] == "demo"  # PAYPAL_CLIENT_ID/SECRET empty
+
+    def test_create_order_invoice_not_found(self, admin_session):
+        r = admin_session.post(f"{API}/payments/paypal/create-order", json={
+            "invoice_id": "nonexistent_invoice_id",
+            "origin_url": "https://example.com"
+        })
+        assert r.status_code == 404
+
+    def test_create_order_already_paid(self, admin_session):
+        c = admin_session.post(f"{API}/clients", json={"name": "TEST_PayClient1"}).json()
+        inv = admin_session.post(f"{API}/invoices", json={
+            "client_id": c["client_id"], "amount": 100.0
+        }).json()
+        admin_session.put(f"{API}/invoices/{inv['invoice_id']}", json={"status": "paid"})
+        r = admin_session.post(f"{API}/payments/paypal/create-order", json={
+            "invoice_id": inv["invoice_id"],
+            "origin_url": "https://example.com"
+        })
+        assert r.status_code == 400
+        admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+        admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_full_payment_flow_demo(self, admin_session):
+        # Setup: unpaid invoice
+        c = admin_session.post(f"{API}/clients", json={"name": "TEST_PayClient2"}).json()
+        inv = admin_session.post(f"{API}/invoices", json={
+            "client_id": c["client_id"], "amount": 500.0, "currency": "ILS"
+        }).json()
+
+        # Create order (demo mode)
+        r = admin_session.post(f"{API}/payments/paypal/create-order", json={
+            "invoice_id": inv["invoice_id"],
+            "origin_url": "https://example.com"
+        })
+        assert r.status_code == 200, r.text
+        order = r.json()
+        assert order["demo"] is True
+        assert order["order_id"].startswith("DEMO-")
+        assert order["amount"] == 500.0
+        assert order["currency"] == "ILS"
+        order_id = order["order_id"]
+
+        # Capture order
+        r = admin_session.post(f"{API}/payments/paypal/capture-order", json={
+            "order_id": order_id
+        })
+        assert r.status_code == 200, r.text
+        cap = r.json()
+        assert cap["status"] == "COMPLETED"
+        assert cap["invoice_id"] == inv["invoice_id"]
+
+        # Verify invoice status is now paid
+        invs = admin_session.get(f"{API}/invoices").json()
+        this_inv = next(i for i in invs if i["invoice_id"] == inv["invoice_id"])
+        assert this_inv["status"] == "paid"
+
+        # Idempotency: capture again returns already_captured:true
+        r = admin_session.post(f"{API}/payments/paypal/capture-order", json={
+            "order_id": order_id
+        })
+        assert r.status_code == 200
+        cap2 = r.json()
+        assert cap2["status"] == "COMPLETED"
+        assert cap2.get("already_captured") is True
+
+        # Verify transactions list contains this one
+        r = admin_session.get(f"{API}/payments/transactions")
+        assert r.status_code == 200
+        txns = r.json()
+        assert any(t["paypal_order_id"] == order_id and t["status"] == "completed" for t in txns)
+
+        # Cleanup
+        admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+        admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_capture_order_unknown(self, admin_session):
+        r = admin_session.post(f"{API}/payments/paypal/capture-order", json={
+            "order_id": "DEMO-DOESNOTEXIST"
+        })
+        assert r.status_code == 404
+
+
+# ---------- Invoice PDF ----------
+class TestInvoicePDF:
+    def _setup_invoice(self, admin_session):
+        c = admin_session.post(f"{API}/clients", json={
+            "name": "TEST_PDFClient", "email": "pdf@test.com", "phone": "0500001111", "company": "PDFCo"
+        }).json()
+        p = admin_session.post(f"{API}/projects", json={"title": "TEST_PDFProject"}).json()
+        inv = admin_session.post(f"{API}/invoices", json={
+            "client_id": c["client_id"], "project_id": p["project_id"], "amount": 1234.56,
+            "currency": "ILS", "items": [{"description": "PDF work", "quantity": 2, "amount": 617.28}],
+            "notes": "test notes"
+        }).json()
+        return c, p, inv
+
+    def _cleanup(self, admin_session, c, p, inv):
+        admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+        admin_session.delete(f"{API}/projects/{p['project_id']}")
+        admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_pdf_hebrew(self, admin_session):
+        c, p, inv = self._setup_invoice(admin_session)
+        try:
+            r = admin_session.get(f"{API}/invoices/{inv['invoice_id']}/pdf?lang=he")
+            assert r.status_code == 200, r.text[:500]
+            assert r.headers["content-type"] == "application/pdf"
+            assert "attachment" in r.headers.get("content-disposition", "").lower()
+            assert r.content.startswith(b"%PDF")
+            assert len(r.content) > 500
+        finally:
+            self._cleanup(admin_session, c, p, inv)
+
+    def test_pdf_english(self, admin_session):
+        c, p, inv = self._setup_invoice(admin_session)
+        try:
+            r = admin_session.get(f"{API}/invoices/{inv['invoice_id']}/pdf?lang=en")
+            assert r.status_code == 200
+            assert r.headers["content-type"] == "application/pdf"
+            assert r.content.startswith(b"%PDF")
+        finally:
+            self._cleanup(admin_session, c, p, inv)
+
+    def test_pdf_not_found(self, admin_session):
+        r = admin_session.get(f"{API}/invoices/nonexistent_id/pdf?lang=he")
+        assert r.status_code == 404
+
+    def test_pdf_requires_auth(self):
+        r = requests.get(f"{API}/invoices/anything/pdf")
+        assert r.status_code == 401

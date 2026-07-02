@@ -86,8 +86,22 @@ const resources = {
       "invoices.sent": "נשלחה",
       "invoices.paid": "שולמה",
       "invoices.overdue": "באיחור",
+      "invoices.downloadPdf": "הורד PDF",
+      
+      // Payments
+      "payments.pay": "שלם",
+      "payments.payment": "תשלום חשבונית",
+      "payments.payWithPaypal": "שלם עם PayPal",
+      "payments.totalAmount": "סכום לתשלום",
+      "payments.demoNotice": "מצב הדגמה: התשלום יסומן כשולם ללא חיוב אמיתי. חבר מפתחות PayPal בהגדרות המערכת כדי לקבל תשלומים אמיתיים.",
+      "payments.processing": "מעבד תשלום...",
+      "payments.success": "התשלום בוצע בהצלחה!",
+      "payments.failed": "התשלום נכשל. אנא נסה שוב.",
+      "payments.invoiceMarkedPaid": "החשבונית סומנה כשולמה",
+      "payments.backToInvoices": "חזרה לחשבוניות",
       
       // Common
+      "actions": "פעולות",
       "save": "שמור",
       "cancel": "בטל",
       "delete": "מחק",
@@ -186,8 +200,22 @@ const resources = {
       "invoices.sent": "Sent",
       "invoices.paid": "Paid",
       "invoices.overdue": "Overdue",
+      "invoices.downloadPdf": "Download PDF",
+      
+      // Payments
+      "payments.pay": "Pay",
+      "payments.payment": "Invoice Payment",
+      "payments.payWithPaypal": "Pay with PayPal",
+      "payments.totalAmount": "Total Amount",
+      "payments.demoNotice": "Demo mode: the payment will be marked as paid without a real charge. Connect PayPal API keys to accept real payments.",
+      "payments.processing": "Processing payment...",
+      "payments.success": "Payment completed successfully!",
+      "payments.failed": "Payment failed. Please try again.",
+      "payments.invoiceMarkedPaid": "The invoice has been marked as paid",
+      "payments.backToInvoices": "Back to Invoices",
       
       // Common
+      "actions": "Actions",
       "save": "Save",
       "cancel": "Cancel",
       "delete": "Delete",

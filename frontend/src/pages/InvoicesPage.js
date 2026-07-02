@@ -1,19 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import axios from 'axios';
-import { Plus, Trash2, FileText, DollarSign, Calendar } from 'lucide-react';
+import { Plus, Trash2, FileText, Download, CreditCard, CheckCircle, Loader2 } from 'lucide-react';
 import Layout from '../components/Layout';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
 const InvoicesPage = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [invoices, setInvoices] = useState([]);
   const [clients, setClients] = useState([]);
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [paymentMode, setPaymentMode] = useState('demo');
+  const [payInvoice, setPayInvoice] = useState(null);
+  const [payState, setPayState] = useState('idle'); // idle, processing, success, error
+  const [downloadingId, setDownloadingId] = useState(null);
   const [formData, setFormData] = useState({
     client_id: '',
     project_id: '',
@@ -25,6 +29,9 @@ const InvoicesPage = () => {
 
   useEffect(() => {
     fetchAll();
+    axios.get(`${API}/payments/config`, { withCredentials: true })
+      .then(res => setPaymentMode(res.data.mode))
+      .catch(() => {});
   }, []);
 
   const fetchAll = async () => {
@@ -86,6 +93,65 @@ const InvoicesPage = () => {
     }
   };
 
+  const handleDownloadPdf = async (invoice) => {
+    setDownloadingId(invoice.invoice_id);
+    try {
+      const res = await axios.get(
+        `${API}/invoices/${invoice.invoice_id}/pdf?lang=${i18n.language}`,
+        { withCredentials: true, responseType: 'blob' }
+      );
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${invoice.invoice_number}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Failed to download PDF:', error);
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const handlePayClick = (invoice) => {
+    setPayInvoice(invoice);
+    setPayState('idle');
+  };
+
+  const handleConfirmPayment = async () => {
+    if (!payInvoice) return;
+    setPayState('processing');
+    try {
+      const createRes = await axios.post(
+        `${API}/payments/paypal/create-order`,
+        { invoice_id: payInvoice.invoice_id, origin_url: window.location.origin },
+        { withCredentials: true }
+      );
+
+      if (createRes.data.demo) {
+        await axios.post(
+          `${API}/payments/paypal/capture-order`,
+          { order_id: createRes.data.order_id },
+          { withCredentials: true }
+        );
+        setPayState('success');
+        fetchAll();
+      } else {
+        window.location.href = createRes.data.approve_url;
+      }
+    } catch (error) {
+      console.error('Payment failed:', error);
+      setPayState('error');
+    }
+  };
+
+  const closePayModal = () => {
+    setPayInvoice(null);
+    setPayState('idle');
+  };
+
   const getStatusColor = (status) => {
     switch (status) {
       case 'draft': return 'bg-gray-100 text-gray-800';
@@ -99,11 +165,6 @@ const InvoicesPage = () => {
   const getClientName = (clientId) => {
     const client = clients.find(c => c.client_id === clientId);
     return client?.name || '-';
-  };
-
-  const getProjectName = (projectId) => {
-    const project = projects.find(p => p.project_id === projectId);
-    return project?.title || '-';
   };
 
   return (
@@ -159,7 +220,7 @@ const InvoicesPage = () => {
                       {t('invoices.dueDate')}
                     </th>
                     <th className="px-6 py-3 text-start text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      {t('edit')}
+                      {t('actions')}
                     </th>
                   </tr>
                 </thead>
@@ -196,13 +257,37 @@ const InvoicesPage = () => {
                         {invoice.due_date ? new Date(invoice.due_date).toLocaleDateString() : '-'}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm">
-                        <button
-                          onClick={() => handleDelete(invoice.invoice_id)}
-                          className="text-red-600 hover:text-red-800"
-                          data-testid={`delete-invoice-${invoice.invoice_id}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-3">
+                          {invoice.status !== 'paid' && (
+                            <button
+                              onClick={() => handlePayClick(invoice)}
+                              className="flex items-center gap-1 text-blue-600 hover:text-blue-800"
+                              title={t('payments.pay')}
+                              data-testid={`pay-invoice-${invoice.invoice_id}`}
+                            >
+                              <CreditCard className="w-4 h-4" />
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleDownloadPdf(invoice)}
+                            className="text-purple-600 hover:text-purple-800"
+                            title={t('invoices.downloadPdf')}
+                            disabled={downloadingId === invoice.invoice_id}
+                            data-testid={`download-invoice-${invoice.invoice_id}`}
+                          >
+                            {downloadingId === invoice.invoice_id
+                              ? <Loader2 className="w-4 h-4 animate-spin" />
+                              : <Download className="w-4 h-4" />}
+                          </button>
+                          <button
+                            onClick={() => handleDelete(invoice.invoice_id)}
+                            className="text-red-600 hover:text-red-800"
+                            title={t('delete')}
+                            data-testid={`delete-invoice-${invoice.invoice_id}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -212,7 +297,87 @@ const InvoicesPage = () => {
           </div>
         )}
 
-        {/* Modal */}
+        {/* Payment Modal */}
+        {payInvoice && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" data-testid="payment-modal">
+            <div className="bg-white rounded-xl p-6 max-w-md w-full">
+              {payState === 'success' ? (
+                <div className="text-center py-6">
+                  <CheckCircle className="w-16 h-16 text-green-500 mx-auto mb-4" />
+                  <h2 className="text-2xl font-bold mb-2" data-testid="payment-success-message">{t('payments.success')}</h2>
+                  <p className="text-gray-600 mb-6">{t('payments.invoiceMarkedPaid')}</p>
+                  <button
+                    onClick={closePayModal}
+                    className="px-6 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg transition-colors"
+                    data-testid="payment-close-button"
+                  >
+                    {t('payments.backToInvoices')}
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <h2 className="text-2xl font-bold mb-4">{t('payments.payment')}</h2>
+                  <div className="bg-gray-50 rounded-lg p-4 mb-4 space-y-2">
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-600">{t('invoices.number')}</span>
+                      <span className="font-medium">{payInvoice.invoice_number}</span>
+                    </div>
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-600">{t('projects.client')}</span>
+                      <span className="font-medium">{getClientName(payInvoice.client_id)}</span>
+                    </div>
+                    <div className="flex justify-between items-center pt-2 border-t border-gray-200">
+                      <span className="font-semibold">{t('payments.totalAmount')}</span>
+                      <span className="text-xl font-bold text-purple-600" data-testid="payment-amount">
+                        ₪{payInvoice.amount?.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+
+                  {paymentMode === 'demo' && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4 text-sm text-amber-800" data-testid="demo-mode-notice">
+                      {t('payments.demoNotice')}
+                    </div>
+                  )}
+
+                  {payState === 'error' && (
+                    <div className="bg-red-50 border border-red-200 rounded-lg p-3 mb-4 text-sm text-red-800" data-testid="payment-error-message">
+                      {t('payments.failed')}
+                    </div>
+                  )}
+
+                  <div className="flex gap-2">
+                    <button
+                      onClick={closePayModal}
+                      disabled={payState === 'processing'}
+                      className="flex-1 px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
+                      data-testid="payment-cancel-button"
+                    >
+                      {t('cancel')}
+                    </button>
+                    <button
+                      onClick={handleConfirmPayment}
+                      disabled={payState === 'processing'}
+                      className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-[#0070ba] hover:bg-[#005ea6] text-white rounded-lg transition-colors font-semibold disabled:opacity-60"
+                      data-testid="payment-confirm-button"
+                    >
+                      {payState === 'processing' ? (
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                      ) : (
+                        <>
+                          <CreditCard className="w-5 h-5" />
+                          {t('payments.payWithPaypal')}
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Create Invoice Modal */}
         {showModal && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
             <div className="bg-white rounded-xl p-6 max-w-md w-full max-h-[90vh] overflow-y-auto">
