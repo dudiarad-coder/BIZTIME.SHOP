@@ -1050,6 +1050,7 @@ PDF_LABELS = {
     "he": {
         "invoice": "חשבונית", "number": "מספר", "issue_date": "תאריך הנפקה",
         "due_date": "תאריך לתשלום", "bill_to": "לכבוד", "from": "מאת",
+        "business_number": "מס' עוסק",
         "project": "פרויקט", "total": "סה\"כ לתשלום", "status": "סטטוס",
         "notes": "הערות", "phone": "טלפון", "email": "אימייל",
         "description": "תיאור", "quantity": "כמות", "price": "מחיר",
@@ -1059,6 +1060,7 @@ PDF_LABELS = {
     "en": {
         "invoice": "Invoice", "number": "Number", "issue_date": "Issue Date",
         "due_date": "Due Date", "bill_to": "Bill To", "from": "From",
+        "business_number": "Business ID",
         "project": "Project", "total": "Total Due", "status": "Status",
         "notes": "Notes", "phone": "Phone", "email": "Email",
         "description": "Description", "quantity": "Qty", "price": "Price",
@@ -1154,7 +1156,7 @@ def build_invoice_html(invoice, client, project, user, lang):
     <div class="meta">
         <div class="box">
             <h3>{labels['from']}</h3>
-            <strong>{user['name']}</strong><br/>{user['email']}
+            <strong>{user['name']}</strong><br/>{user['email']}{f"<br/>{labels['business_number']}: {user.get('business_number')}" if user.get('business_number') else ""}
         </div>
         <div class="box">
             <h3>{labels['bill_to']}</h3>
@@ -1196,7 +1198,9 @@ async def get_invoice_pdf(invoice_id: str, request: Request, lang: str = "he"):
     if invoice.get("project_id"):
         project_doc = await db.projects.find_one({"project_id": invoice["project_id"]}, {"_id": 0})
 
-    html = build_invoice_html(invoice, client_doc, project_doc, user, lang if lang in PDF_LABELS else "en")
+    owner = await get_workspace_owner(user)
+    owner_full = await db.users.find_one({"user_id": owner["user_id"]}, {"_id": 0}) or user
+    html = build_invoice_html(invoice, client_doc, project_doc, owner_full, lang if lang in PDF_LABELS else "en")
     pdf_bytes = await run_in_threadpool(lambda: WeasyHTML(string=html).write_pdf())
 
     return Response(
@@ -2054,6 +2058,39 @@ async def delete_email_settings(request: Request):
     return {"configured": False}
 
 
+class BusinessSettingsIn(BaseModel):
+    business_number: Optional[str] = None
+    alerts_email: Optional[EmailStr] = None
+
+
+@api_router.get("/settings/business")
+async def get_business_settings(request: Request):
+    user = await get_current_user(request)
+    owner = await get_workspace_owner(user)
+    owner_doc = await db.users.find_one(
+        {"user_id": owner["user_id"]}, {"_id": 0, "business_number": 1, "alerts_email": 1, "email": 1})
+    return {
+        "business_number": (owner_doc or {}).get("business_number"),
+        "alerts_email": (owner_doc or {}).get("alerts_email"),
+        "default_alerts_email": (owner_doc or {}).get("email")
+    }
+
+
+@api_router.put("/settings/business")
+async def save_business_settings(settings_in: BusinessSettingsIn, request: Request):
+    user = await get_current_user(request)
+    if is_team_member(user) and user.get("role") != "manager":
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await db.users.update_one(
+        {"user_id": workspace_of(user)},
+        {"$set": {
+            "business_number": settings_in.business_number or None,
+            "alerts_email": settings_in.alerts_email
+        }}
+    )
+    return {"saved": True}
+
+
 @api_router.post("/settings/email/test")
 async def test_email_settings(request: Request):
     user = await get_current_user(request)
@@ -2177,7 +2214,7 @@ async def run_overdue_scan() -> dict:
         labels = ALERT_LABELS[lang]
         html = build_overdue_alert_html(invs, clients_map, lang)
 
-        recipients = [owner["email"]]
+        recipients = [owner.get("alerts_email") or owner["email"]]
         managers = await db.users.find(
             {"owner_id": ws, "role": "manager"}, {"_id": 0, "email": 1}).to_list(50)
         recipients += [m["email"] for m in managers]

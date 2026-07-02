@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import axios from 'axios';
-import { Mail, CheckCircle2, Loader2, Unplug, Send } from 'lucide-react';
+import { Mail, CheckCircle2, Loader2, Unplug, Send, Building2 } from 'lucide-react';
 import Layout from '../components/Layout';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
@@ -18,6 +18,8 @@ const SettingsPage = () => {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [banner, setBanner] = useState(null);
+  const [bizSaving, setBizSaving] = useState(false);
+  const [bizData, setBizData] = useState({ business_number: '', alerts_email: '', default_alerts_email: '' });
   const [formData, setFormData] = useState({
     smtp_host: '', smtp_port: 587, smtp_user: '', smtp_password: '', sender_name: ''
   });
@@ -107,6 +109,48 @@ const SettingsPage = () => {
             {banner.text}
           </div>
         )}
+
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6" data-testid="business-profile-card">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="w-12 h-12 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center">
+              <Building2 className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="text-xl font-bold text-gray-900">{t('settings.businessTitle')}</h2>
+              <p className="text-sm text-gray-500">{t('settings.businessDesc')}</p>
+            </div>
+          </div>
+          <form onSubmit={handleBizSave} className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">{t('settings.businessNumber')}</label>
+              <input
+                type="text" value={bizData.business_number}
+                onChange={(e) => setBizData({ ...bizData, business_number: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                data-testid="business-number-input"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">{t('settings.alertsEmail')}</label>
+              <input
+                type="email" value={bizData.alerts_email}
+                onChange={(e) => setBizData({ ...bizData, alerts_email: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                placeholder={bizData.default_alerts_email}
+                data-testid="alerts-email-input"
+              />
+              <p className="text-xs text-gray-500 mt-1">{t('settings.alertsEmailHint')}</p>
+            </div>
+            <button
+              type="submit" disabled={bizSaving}
+              className="flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg transition-colors disabled:opacity-60"
+              data-testid="save-business-settings-button"
+            >
+              {bizSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              {t('save')}
+            </button>
+          </form>
+        </div>
 
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
           <div className="flex items-start justify-between mb-4">
@@ -205,6 +249,27 @@ const SettingsPage = () => {
                   >
                     {testing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                     {t('settings.test')}
+                  </button>
+                  <button
+                    type="button" onClick={handleDisconnect}
+                    className="flex items-center gap-2 px-4 py-2 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg transition-colors"
+                    data-testid="disconnect-email-button"
+                  >
+                    <Unplug className="w-4 h-4" />
+                    {t('settings.disconnect')}
+                  </button>
+                </>
+              )}
+            </div>
+          </form>
+        </div>
+      </div>
+    </Layout>
+  );
+};
+
+export default SettingsPage;
+st')}
                   </button>
                   <button
                     type="button" onClick={handleDisconnect}
