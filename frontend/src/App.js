@@ -10,19 +10,8 @@ import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import DashboardPage from "./pages/DashboardPage";
 import ProjectsPage from "./pages/ProjectsPage";
-
-// Simple placeholder pages for Clients and Invoices
-const ClientsPage = () => (
-  <div className="min-h-screen bg-gray-50 p-8">
-    <h1 className="text-3xl font-bold">Clients Page (Coming Soon)</h1>
-  </div>
-);
-
-const InvoicesPage = () => (
-  <div className="min-h-screen bg-gray-50 p-8">
-    <h1 className="text-3xl font-bold">Invoices Page (Coming Soon)</h1>
-  </div>
-);
+import ClientsPage from "./pages/ClientsPage";
+import InvoicesPage from "./pages/InvoicesPage";
 
 // Router component to handle session_id detection
 function AppRouter() {

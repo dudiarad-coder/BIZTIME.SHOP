@@ -1,0 +1,47 @@
+{
+  "summary": "Completed initial backend + frontend testing for BizTime MVP. Backend: 15/15 pytest tests passing (auth, register, login, logout, protected routes, projects/clients/invoices CRUD, dashboard stats). Frontend: landing page, protected route redirects, email/password login, dashboard, navigation, session persistence, logout, and language toggle all work. Found 1 layout bug (sidebar overlaps header 'New Client' button preventing modal open) and 1 minor UI issue (duplicated 'Total Revenue' card on dashboard).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/auth/register", "issue": "Rejects reserved TLDs like *.test with 422 from EmailStr validator (not really a bug; user-facing emails are real). Test used @example.com instead."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ClientsPage header 'New Client' button", "issue": "Fixed sidebar (<aside class='fixed top-0 right-0 w-64'>) intercepts pointer events on the top-right header button. Playwright reports: 'aside subtree intercepts pointer events'. Even with force=True click on [data-testid=new-client-button], no modal opens. The header button appears to be visually hidden beneath the sidebar. This likely affects Projects and Invoices header 'new' buttons too - please verify.", "selector": "[data-testid=new-client-button]", "priority": "HIGH"},
+      {"component": "DashboardPage", "issue": "'הכנסות כוללות' (Total Revenue) card is rendered twice - once in top-row stats and again as a full-width card below. The second card likely intended to be a different KPI (paid vs total?). Only 'הכנסות ממתינות' (Pending) appears once.", "selector": "dashboard revenue cards", "priority": "MEDIUM"},
+      {"component": "Empty-state buttons on Clients/Projects/Invoices", "issue": "Empty-state 'new item' buttons (e.g., 'לקוח חדש', 'חשבונית חדשה') have no data-testid, making automation harder. Only the header buttons have testids but those are blocked by sidebar overlay.", "selector": "empty-state new buttons", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Layout sidebar", "issues": ["Sidebar is z-50 fixed and its subtree intercepts clicks on parts of the main content in the top-right area (RTL layout). Consider adding pointer-events guard or using z-index/positioning that does not overlap header buttons of pages."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Fix sidebar overlap bug: <aside class='fixed top-0 right-0 w-64 z-50'> in Layout.js intercepts clicks on the ClientsPage/ProjectsPage/InvoicesPage header 'new' buttons. Ensure the main content area has enough right-padding (in RTL) or the sidebar has pointer-events:none on non-interactive regions, so [data-testid=new-client-button], [data-testid=new-project-button], [data-testid=new-invoice-button] are actually clickable in the header.",
+    "Remove/fix duplicated 'Total Revenue' card in DashboardPage - one of the two 'הכנסות כוללות' cards should probably show 'Paid Revenue' or a different metric.",
+    "Add data-testid to empty-state 'new item' buttons for reliable automation (e.g., empty-state-new-client-button)."
+  ],
+  "critical_code_review_comments": [
+    "server.py: `spent` field is duplicated in ProjectBase and ProjectCreate flow — in create_project you spread project_data (no spent) then set spent=0.0; ProjectUpdate allows setting spent but no validation. OK for now.",
+    "server.py: In update_project, if user passes deadline=null in body, model_dump skips it because v is not None check. That's fine but note: clearing a deadline (setting to None) is impossible via this endpoint.",
+    "server.py: allow_origins uses '*' with allow_credentials=True — browsers reject cookies with wildcard origin. Since app uses withCredentials for cookie auth, set CORS_ORIGINS to explicit frontend origin in .env for production. In current preview it works because samesite=none + secure allow the httpOnly cookie, but the CORS wildcard+credentials combo is technically invalid.",
+    "server.py: DashboardStats iterates invoices in Python instead of using MongoDB aggregation — will not scale but fine for MVP.",
+    "AuthContext.js: No 401 interceptor to auto-logout stale sessions across the app. Individual pages may show blank when session expires.",
+    "Frontend: axios calls use withCredentials but there's no central axios instance — repeated in every page. Consider a shared api client."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py"
+  ],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "~85% (login/register/logout/nav/session/i18n work; CRUD create-modal blocked by sidebar overlap)"},
+  "test_credentials": "admin@biztime.com / Admin123! (from /app/memory/test_credentials.md) - verified working",
+  "seed_data_creation": "None - tests create and cleanup their own TEST_-prefixed data.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend fully covered by /app/backend/tests/backend_test.py (pytest, 15 tests). Focus next iteration on CRUD flows through the UI once sidebar overlap is fixed - specifically opening the new-client, new-project, new-invoice modals and completing the create/edit/delete round-trip via UI. Also verify dashboard stats reflect UI-created entities.",
+  "rca of the issue": "Sidebar overlap: Layout.js renders <aside class='fixed top-0 right-0 h-full w-64 ... z-50'>. In RTL Hebrew layout the sidebar covers the right side of the viewport. The ClientsPage/ProjectsPage/InvoicesPage header 'new' buttons are anchored top-right (via justify-between in RTL row) and therefore render underneath the sidebar. The main content wrapper must reserve right-padding (or lg:mr-64 in RTL) matching the sidebar width so header controls are not obscured. Mitigation: add lg:pe-64 or margin-inline-end:16rem to the main <div> that wraps page content in Layout.js on desktop screens."
+}
