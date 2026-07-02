@@ -1187,7 +1187,8 @@ async def send_invoice_email(invoice_id: str, send_req: SendInvoiceRequest, requ
 
     labels = EMAIL_LABELS[lang]
     params = {
-        "from": f"BizTime <{SENDER_EMAIL}>",
+        "from": f"{user['name']} - BizTime <{SENDER_EMAIL}>",
+        "reply_to": [user["email"]],
         "to": [client_doc["email"]],
         "subject": f"{labels['subject']} {invoice['invoice_number']} - {user['name']}",
         "html": build_invoice_email_html(invoice, client_doc, user, lang),
