@@ -62,11 +62,11 @@ const DashboardPage = () => {
       testId: 'total-clients-stat'
     },
     {
-      title: t('dashboard.totalRevenue'),
-      value: `₪${stats?.total_revenue?.toLocaleString() || 0}`,
-      icon: TrendingUp,
+      title: t('dashboard.totalInvoices'),
+      value: stats?.total_invoices || 0,
+      icon: FileText,
       color: 'bg-emerald-500',
-      testId: 'total-revenue-stat'
+      testId: 'total-invoices-stat'
     }
   ];
 

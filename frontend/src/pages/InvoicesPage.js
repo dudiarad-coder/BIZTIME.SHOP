@@ -132,6 +132,7 @@ const InvoicesPage = () => {
             <button
               onClick={() => setShowModal(true)}
               className="mt-4 px-6 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg transition-colors"
+              data-testid="empty-state-new-invoice-button"
             >
               {t('invoices.new')}
             </button>

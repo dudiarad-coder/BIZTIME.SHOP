@@ -49,6 +49,7 @@ const resources = {
       "dashboard.pendingRevenue": "הכנסות ממתינות",
       "dashboard.recentProjects": "פרויקטים אחרונים",
       "dashboard.recentInvoices": "חשבוניות אחרונות",
+      "dashboard.totalInvoices": "סה\"כ חשבוניות",
       
       // Projects
       "projects.title": "הפרויקטים שלי",
@@ -148,6 +149,7 @@ const resources = {
       "dashboard.pendingRevenue": "Pending Revenue",
       "dashboard.recentProjects": "Recent Projects",
       "dashboard.recentInvoices": "Recent Invoices",
+      "dashboard.totalInvoices": "Total Invoices",
       
       // Projects
       "projects.title": "My Projects",

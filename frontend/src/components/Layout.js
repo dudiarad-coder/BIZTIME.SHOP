@@ -50,7 +50,7 @@ const Layout = ({ children }) => {
 
       {/* Sidebar */}
       <aside
-        className={`fixed top-0 ${isRTL ? 'right-0' : 'left-0'} h-full w-64 bg-white border-${isRTL ? 'l' : 'r'} border-gray-200 z-50 transform transition-transform lg:transform-none ${
+        className={`fixed top-0 ${isRTL ? 'right-0 border-l' : 'left-0 border-r'} h-full w-64 bg-white border-gray-200 z-50 transform transition-transform lg:transform-none ${
           sidebarOpen ? 'translate-x-0' : isRTL ? 'translate-x-full lg:translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
@@ -139,7 +139,7 @@ const Layout = ({ children }) => {
       </aside>
 
       {/* Main Content */}
-      <div className={`lg:${isRTL ? 'mr' : 'ml'}-64`}>
+      <div className={isRTL ? 'lg:mr-64' : 'lg:ml-64'}>
         {/* Mobile Header */}
         <header className="lg:hidden bg-white border-b border-gray-200 px-4 py-3 sticky top-0 z-30">
           <div className="flex items-center justify-between">
