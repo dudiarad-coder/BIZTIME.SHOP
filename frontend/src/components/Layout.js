@@ -1,0 +1,166 @@
+import React, { useState } from 'react';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { useAuth } from '../context/AuthContext';
+import {
+  LayoutDashboard,
+  Briefcase,
+  Users,
+  FileText,
+  Settings,
+  LogOut,
+  Menu,
+  X,
+  Globe
+} from 'lucide-react';
+
+const Layout = ({ children }) => {
+  const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { user, logout } = useAuth();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const isRTL = i18n.language === 'he';
+
+  const toggleLanguage = () => {
+    i18n.changeLanguage(i18n.language === 'he' ? 'en' : 'he');
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login');
+  };
+
+  const menuItems = [
+    { icon: LayoutDashboard, label: t('dashboard'), path: '/dashboard', testId: 'nav-dashboard' },
+    { icon: Briefcase, label: t('projects'), path: '/projects', testId: 'nav-projects' },
+    { icon: Users, label: t('clients'), path: '/clients', testId: 'nav-clients' },
+    { icon: FileText, label: t('invoices'), path: '/invoices', testId: 'nav-invoices' }
+  ];
+
+  return (
+    <div className={`min-h-screen bg-gray-50 ${isRTL ? 'rtl' : 'ltr'}`}>
+      {/* Mobile Sidebar Overlay */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/50 z-40 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed top-0 ${isRTL ? 'right-0' : 'left-0'} h-full w-64 bg-white border-${isRTL ? 'l' : 'r'} border-gray-200 z-50 transform transition-transform lg:transform-none ${
+          sidebarOpen ? 'translate-x-0' : isRTL ? 'translate-x-full lg:translate-x-0' : '-translate-x-full lg:translate-x-0'
+        }`}
+      >
+        <div className="flex flex-col h-full">
+          {/* Logo */}
+          <div className="p-6 border-b border-gray-200">
+            <div className="flex items-center justify-between">
+              <div>
+                <h1 className="text-2xl font-bold text-purple-600">{t('appTitle')}</h1>
+                <p className="text-xs text-gray-500 mt-1">{t('appSubtitle')}</p>
+              </div>
+              <button
+                onClick={() => setSidebarOpen(false)}
+                className="lg:hidden text-gray-500 hover:text-gray-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Navigation */}
+          <nav className="flex-1 p-4 space-y-1">
+            {menuItems.map((item) => {
+              const isActive = location.pathname === item.path;
+              return (
+                <Link
+                  key={item.path}
+                  to={item.path}
+                  className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+                    isActive
+                      ? 'bg-purple-50 text-purple-600'
+                      : 'text-gray-600 hover:bg-gray-50'
+                  }`}
+                  data-testid={item.testId}
+                >
+                  <item.icon className="w-5 h-5" />
+                  <span className="font-medium">{item.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+
+          {/* User Section */}
+          <div className="p-4 border-t border-gray-200">
+            <div className="flex items-center gap-3 mb-3 px-4 py-2">
+              {user?.picture ? (
+                <img
+                  src={user.picture}
+                  alt={user.name}
+                  className="w-10 h-10 rounded-full"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-purple-100 flex items-center justify-center">
+                  <span className="text-purple-600 font-semibold text-lg">
+                    {user?.name?.charAt(0)?.toUpperCase()}
+                  </span>
+                </div>
+              )}
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-gray-900 truncate">{user?.name}</p>
+                <p className="text-xs text-gray-500 truncate">{user?.email}</p>
+              </div>
+            </div>
+            
+            <button
+              onClick={toggleLanguage}
+              className="flex items-center gap-2 w-full px-4 py-2 text-gray-600 hover:bg-gray-50 rounded-lg transition-colors mb-2"
+              data-testid="sidebar-language-toggle"
+            >
+              <Globe className="w-5 h-5" />
+              <span className="font-medium">
+                {i18n.language === 'he' ? 'English' : 'עברית'}
+              </span>
+            </button>
+
+            <button
+              onClick={handleLogout}
+              className="flex items-center gap-2 w-full px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+              data-testid="sidebar-logout-button"
+            >
+              <LogOut className="w-5 h-5" />
+              <span className="font-medium">{t('logout')}</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className={`lg:${isRTL ? 'mr' : 'ml'}-64`}>
+        {/* Mobile Header */}
+        <header className="lg:hidden bg-white border-b border-gray-200 px-4 py-3 sticky top-0 z-30">
+          <div className="flex items-center justify-between">
+            <button
+              onClick={() => setSidebarOpen(true)}
+              className="text-gray-600 hover:text-gray-900"
+            >
+              <Menu className="w-6 h-6" />
+            </button>
+            <h1 className="text-xl font-bold text-purple-600">{t('appTitle')}</h1>
+            <div className="w-6"></div>
+          </div>
+        </header>
+
+        {/* Page Content */}
+        <main className="p-6 lg:p-8">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+};
+
+export default Layout;
