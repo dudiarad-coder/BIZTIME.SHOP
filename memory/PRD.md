@@ -78,6 +78,16 @@
 - CTA "התחל 3 ימים חינם" בכל כרטיס → /register; הערת "ללא כרטיס אשראי"
 - i18n: landing.pricing* ב-6 שפות; נבדק בדפדפן (מחירים, toggle, ניווט CTA)
 
+### Phase 6 - Business Email + Collection Automation (02/07/2026, session 2)
+- **גישת המשתמש**: לא שולחים תזכורות ללקוחות הקצה - שולחים התראה לבעל העסק/אחראי גבייה; העסק קובע תנאי גבייה בכרטיס הלקוח
+- **כרטיס לקוח**: payment_method (bank/paypal/credit/cash/check/other) + payment_terms (immediate/eom/eom_30/eom_60/eom_90) - יצירה+עריכה+תגיות בתצוגה
+- **חישוב מועד תשלום אוטומטי**: יצירת חשבונית ללא due_date → מחושב מתנאי הלקוח (שוטף=סוף חודש, +30/60/90). גם ב-frontend (מילוי אוטומטי בבחירת לקוח)
+- **מייל עסקי (SMTP)**: עמוד /settings - העסק מחבר את המייל שלו (Gmail App Password / Outlook / כל SMTP); presets; "שלח מייל בדיקה"; סיסמה מוצפנת Fernet במסד (SMTP_ENC_KEY ב-.env); endpoints: GET/POST/DELETE /api/settings/email, POST /api/settings/email/test
+- **send_business_email**: SMTP של העסק אם מחובר, אחרת fallback ל-Resend (reply_to לבעל העסק); שליחת חשבוניות עברה לזה
+- **אוטומציית איחורים**: scheduler שעתי + POST /api/alerts/run-overdue-scan; מסמן חשבוניות שעבר מועדן כ"באיחור" + מייל התראה מעוצב לבעל העסק והמנהלים (פעם אחת לחשבונית, retry אוטומטי אם נכשל)
+- נבדק: iteration_4.json - 76 בדיקות backend + כל זרימות UI, 100%. תיקונים: timeout SMTP 15s, owner.get('name'), הצפנת סיסמה (אומת E2E)
+- ⚠️ התראות דרך Resend מגיעות רק ל-dudiarad@gmail.com עד שהעסק מחבר SMTP משלו
+
 ### Invoice Email via Resend (02/07/2026, session 2)- המשתמש סיפק מפתח Resend API (נשמר ב-backend/.env: RESEND_API_KEY, SENDER_EMAIL=onboarding@resend.dev)
 - `POST /api/invoices/{id}/send` - שולח מייל HTML מעוצב (RTL/LTR) ללקוח עם ה-PDF מצורף; טיוטה עוברת אוטומטית ל"נשלחה"
 - UI: כפתור Mail בטבלת חשבוניות (מוצג רק אם ללקוח יש מייל) + banner הצלחה/שגיאה
@@ -125,7 +135,7 @@
 
 ### P2
 - התחברויות חברתיות נוספות: Facebook, Instagram, TikTok, X
-- תזכורות אוטומטיות במייל לחשבוניות באיחור
+- שיפורי אוטומציית גבייה: מעקב סטטוס התראה פר-נמען, אינדקס due_date לביצועים, UTC math ב-computeDueDate בפרונט
 
 ### P3
 - דוחות ואנליטיקה מתקדמים

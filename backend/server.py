@@ -18,6 +18,7 @@ import math
 import calendar
 import resend
 import aiosmtplib
+from cryptography.fernet import Fernet
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.mime.application import MIMEApplication
@@ -1957,6 +1958,22 @@ async def paypal_webhook(request: Request):
 
 # ============= BUSINESS EMAIL (SMTP) SETTINGS =============
 
+_smtp_fernet = Fernet(os.environ["SMTP_ENC_KEY"].encode()) if os.environ.get("SMTP_ENC_KEY") else None
+
+
+def encrypt_secret(value: str) -> str:
+    return _smtp_fernet.encrypt(value.encode()).decode() if _smtp_fernet else value
+
+
+def decrypt_secret(value: str) -> str:
+    if not _smtp_fernet:
+        return value
+    try:
+        return _smtp_fernet.decrypt(value.encode()).decode()
+    except Exception:
+        return value
+
+
 async def send_email_smtp(settings: dict, to: str, subject: str, html: str, attachment: dict = None):
     msg = MIMEMultipart()
     sender_name = settings.get("sender_name") or "BizTime"
@@ -1974,10 +1991,10 @@ async def send_email_smtp(settings: dict, to: str, subject: str, html: str, atta
         hostname=settings["smtp_host"],
         port=port,
         username=settings["smtp_user"],
-        password=settings["smtp_password"],
+        password=decrypt_secret(settings["smtp_password"]),
         start_tls=(port != 465),
         use_tls=(port == 465),
-        timeout=25
+        timeout=15
     )
 
 
@@ -1988,7 +2005,7 @@ async def send_business_email(owner: dict, to: str, subject: str, html: str, att
         await send_email_smtp(es, to, subject, html, attachment)
         return "smtp"
     params = {
-        "from": f"{owner['name']} - BizTime <{SENDER_EMAIL}>",
+        "from": f"{owner.get('name', 'BizTime')} - BizTime <{SENDER_EMAIL}>",
         "reply_to": [owner["email"]],
         "to": [to],
         "subject": subject,
@@ -2034,9 +2051,11 @@ async def save_email_settings(settings_in: EmailSettingsIn, request: Request):
     if is_team_member(user) and user.get("role") != "manager":
         raise HTTPException(status_code=403, detail="Insufficient permissions")
     ws = workspace_of(user)
+    data = settings_in.model_dump()
+    data["smtp_password"] = encrypt_secret(data["smtp_password"])
     await db.users.update_one(
         {"user_id": ws},
-        {"$set": {"email_settings": settings_in.model_dump()}}
+        {"$set": {"email_settings": data}}
     )
     return {"configured": True}
 
