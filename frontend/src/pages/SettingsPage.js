@@ -269,24 +269,3 @@ const SettingsPage = () => {
 };
 
 export default SettingsPage;
-st')}
-                  </button>
-                  <button
-                    type="button" onClick={handleDisconnect}
-                    className="flex items-center gap-2 px-4 py-2 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg transition-colors"
-                    data-testid="disconnect-email-button"
-                  >
-                    <Unplug className="w-4 h-4" />
-                    {t('settings.disconnect')}
-                  </button>
-                </>
-              )}
-            </div>
-          </form>
-        </div>
-      </div>
-    </Layout>
-  );
-};
-
-export default SettingsPage;

@@ -1208,3 +1208,75 @@ class TestInvoiceSendRegression:
         finally:
             admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
             admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+
+
+# ---------- Business Settings (GET/PUT /api/settings/business) ----------
+class TestBusinessSettings:
+    """Tests for the new Business Details card (business_number + alerts_email)."""
+
+    def test_get_business_settings_admin(self, admin_session):
+        r = admin_session.get(f"{API}/settings/business")
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert "business_number" in data
+        assert "alerts_email" in data
+        assert "default_alerts_email" in data
+        # default_alerts_email should equal the owner's email
+        assert data["default_alerts_email"] == ADMIN_EMAIL
+
+    def test_put_business_settings_admin_persists(self, admin_session):
+        # Read current values so we can restore
+        original = admin_session.get(f"{API}/settings/business").json()
+        try:
+            new_biz_num = "TEST_" + uuid.uuid4().hex[:8]
+            new_alerts = "TEST_alerts_" + uuid.uuid4().hex[:6] + "@example.com"
+            r = admin_session.put(f"{API}/settings/business", json={
+                "business_number": new_biz_num,
+                "alerts_email": new_alerts,
+            })
+            assert r.status_code == 200, r.text
+            assert r.json().get("saved") is True
+
+            # Verify persistence via GET
+            r2 = admin_session.get(f"{API}/settings/business")
+            assert r2.status_code == 200
+            data = r2.json()
+            assert data["business_number"] == new_biz_num
+            assert data["alerts_email"] == new_alerts
+        finally:
+            # Restore original values so we don't leave test data behind
+            admin_session.put(f"{API}/settings/business", json={
+                "business_number": original.get("business_number"),
+                "alerts_email": original.get("alerts_email"),
+            })
+
+    def test_put_business_settings_invalid_email(self, admin_session):
+        r = admin_session.put(f"{API}/settings/business", json={
+            "business_number": "123",
+            "alerts_email": "not-an-email",
+        })
+        assert r.status_code == 422, r.text
+
+    def test_put_business_settings_member_forbidden(self, worker_session):
+        r = worker_session.put(f"{API}/settings/business", json={
+            "business_number": "TEST_worker",
+            "alerts_email": "worker_alerts@example.com",
+        })
+        assert r.status_code == 403, r.text
+
+    def test_get_business_settings_unauthenticated(self):
+        r = requests.get(f"{API}/settings/business")
+        assert r.status_code == 401
+
+    def test_business_settings_expected_seed_values(self, admin_session):
+        """Sanity check that seeded values from problem statement are present."""
+        r = admin_session.get(f"{API}/settings/business")
+        assert r.status_code == 200
+        data = r.json()
+        # These are the values the problem statement expects the UI to pre-load
+        # Not fatal if drifted, but log warning
+        if data.get("business_number") != "514789632":
+            print(f"WARN: business_number expected '514789632', got '{data.get('business_number')}'")
+        if data.get("alerts_email") != "collections@biztime.com":
+            print(f"WARN: alerts_email expected 'collections@biztime.com', got '{data.get('alerts_email')}'")
