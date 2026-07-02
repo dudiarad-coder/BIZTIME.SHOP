@@ -66,6 +66,11 @@
 - נבדק: iteration_3.json - 57 בדיקות backend + כל זרימות ה-UI עברו 100%
 - 🐛 תוקן ע"י סוכן הבדיקות: import חסר של LanguageSelector ב-RegisterPage (גרם לעמוד הרשמה ריק)
 
+### Landing Pricing Section (02/07/2026, session 2)
+- מדור תמחור בדף הנחיתה: 3 כרטיסים (Pro/Business/Lifetime), מתג חודשי/שנתי, Business מודגש
+- CTA "התחל 3 ימים חינם" בכל כרטיס → /register; הערת "ללא כרטיס אשראי"
+- i18n: landing.pricing* ב-6 שפות; נבדק בדפדפן (מחירים, toggle, ניווט CTA)
+
 ### Invoice Email via Resend (02/07/2026, session 2)- המשתמש סיפק מפתח Resend API (נשמר ב-backend/.env: RESEND_API_KEY, SENDER_EMAIL=onboarding@resend.dev)
 - `POST /api/invoices/{id}/send` - שולח מייל HTML מעוצב (RTL/LTR) ללקוח עם ה-PDF מצורף; טיוטה עוברת אוטומטית ל"נשלחה"
 - UI: כפתור Mail בטבלת חשבוניות (מוצג רק אם ללקוח יש מייל) + banner הצלחה/שגיאה
@@ -115,7 +120,6 @@
 ### P2
 - התחברויות חברתיות נוספות: Facebook, Instagram, TikTok, X
 - תזכורות אוטומטיות במייל לחשבוניות באיחור
-- מדור תמחור בדף הנחיתה (הצגת החבילות למבקרים לפני הרשמה)
 
 ### P3
 - דוחות ואנליטיקה מתקדמים

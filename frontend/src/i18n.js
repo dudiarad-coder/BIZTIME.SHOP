@@ -168,6 +168,10 @@ const resources = {
       "billing.lifeFeat1": "כל התכונות - לתמיד",
       "billing.lifeFeat2": "כל העדכונים העתידיים כלולים",
       "billing.lifeFeat3": "ללא תשלומים חוזרים",
+      "landing.pricingTitle": "תמחור פשוט ושקוף",
+      "landing.pricingSubtitle": "התחילו בחינם, שדרגו כשתהיו מוכנים",
+      "landing.startTrial": "התחל 3 ימים חינם",
+      "landing.trialNote": "ניסיון חינם ל-3 ימים · ללא כרטיס אשראי · ביטול בכל עת",
       
       // Common
       "actions": "פעולות",
@@ -353,6 +357,10 @@ const resources = {
       "billing.lifeFeat1": "All features - forever",
       "billing.lifeFeat2": "All future updates included",
       "billing.lifeFeat3": "No recurring payments",
+      "landing.pricingTitle": "Simple, Transparent Pricing",
+      "landing.pricingSubtitle": "Start free, upgrade when you're ready",
+      "landing.startTrial": "Start 3-Day Free Trial",
+      "landing.trialNote": "3-day free trial · No credit card required · Cancel anytime",
       
       // Common
       "actions": "Actions",
@@ -528,6 +536,10 @@ const resources = {
       "billing.lifeFeat1": "Все функции - навсегда",
       "billing.lifeFeat2": "Все будущие обновления включены",
       "billing.lifeFeat3": "Без повторных платежей",
+      "landing.pricingTitle": "Простые и прозрачные цены",
+      "landing.pricingSubtitle": "Начните бесплатно, обновитесь когда будете готовы",
+      "landing.startTrial": "Начать 3 дня бесплатно",
+      "landing.trialNote": "3 дня бесплатно · Без кредитной карты · Отмена в любое время",
       
       "actions": "Действия",
       "save": "Сохранить",
@@ -702,6 +714,10 @@ const resources = {
       "billing.lifeFeat1": "所有功能 - 永久",
       "billing.lifeFeat2": "包含所有未来更新",
       "billing.lifeFeat3": "无重复付款",
+      "landing.pricingTitle": "简单透明的定价",
+      "landing.pricingSubtitle": "免费开始，准备好后再升级",
+      "landing.startTrial": "开始3天免费试用",
+      "landing.trialNote": "3天免费试用 · 无需信用卡 · 随时取消",
       
       "actions": "操作",
       "save": "保存",
@@ -876,6 +892,10 @@ const resources = {
       "billing.lifeFeat1": "सभी सुविधाएँ - हमेशा के लिए",
       "billing.lifeFeat2": "सभी भविष्य के अपडेट शामिल",
       "billing.lifeFeat3": "कोई आवर्ती भुगतान नहीं",
+      "landing.pricingTitle": "सरल और पारदर्शी मूल्य निर्धारण",
+      "landing.pricingSubtitle": "मुफ़्त शुरू करें, तैयार होने पर अपग्रेड करें",
+      "landing.startTrial": "3 दिन मुफ़्त शुरू करें",
+      "landing.trialNote": "3 दिन मुफ़्त ट्रायल · क्रेडिट कार्ड की ज़रूरत नहीं · कभी भी रद्द करें",
       
       "actions": "क्रियाएँ",
       "save": "सहेजें",
@@ -1050,6 +1070,10 @@ const resources = {
       "billing.lifeFeat1": "ทุกฟีเจอร์ - ตลอดไป",
       "billing.lifeFeat2": "รวมอัปเดตในอนาคตทั้งหมด",
       "billing.lifeFeat3": "ไม่มีการชำระเงินซ้ำ",
+      "landing.pricingTitle": "ราคาเรียบง่ายและโปร่งใส",
+      "landing.pricingSubtitle": "เริ่มฟรี อัปเกรดเมื่อคุณพร้อม",
+      "landing.startTrial": "เริ่มทดลองฟรี 3 วัน",
+      "landing.trialNote": "ทดลองฟรี 3 วัน · ไม่ต้องใช้บัตรเครดิต · ยกเลิกได้ทุกเมื่อ",
       
       "actions": "การดำเนินการ",
       "save": "บันทึก",
