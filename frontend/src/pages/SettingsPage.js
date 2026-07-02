@@ -47,9 +47,40 @@ const SettingsPage = () => {
     }
   };
 
+  const fetchBusiness = async () => {
+    try {
+      const res = await axios.get(`${API}/settings/business`, { withCredentials: true });
+      setBizData({
+        business_number: res.data.business_number || '',
+        alerts_email: res.data.alerts_email || '',
+        default_alerts_email: res.data.default_alerts_email || ''
+      });
+    } catch (error) {
+      console.error('Failed to fetch business settings:', error);
+    }
+  };
+
   useEffect(() => {
     fetchConfig();
+    fetchBusiness();
   }, []);
+
+  const handleBizSave = async (e) => {
+    e.preventDefault();
+    setBizSaving(true);
+    try {
+      await axios.put(`${API}/settings/business`, {
+        business_number: bizData.business_number || null,
+        alerts_email: bizData.alerts_email || null
+      }, { withCredentials: true });
+      showBanner('success', t('settings.businessSaved'));
+      fetchBusiness();
+    } catch (error) {
+      showBanner('error', t('error'));
+    } finally {
+      setBizSaving(false);
+    }
+  };
 
   const applyPreset = (preset) => {
     setFormData(f => ({ ...f, ...PRESETS[preset] }));
