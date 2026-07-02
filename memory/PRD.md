@@ -43,8 +43,30 @@
 - מודל תשלום ב-UI: כפתור "שלם" לחשבוניות לא-שולמו, מודל עם פירוט + הודעת דמו
 - **עמוד היסטוריית תשלומים** (`/payments`, PaymentsPage.js): כרטיסי סיכום (סה"כ התקבל, הושלמו, ממתינים) + טבלת עסקאות עם חשבונית/לקוח/סכום/אמצעי/סטטוס. פריט תפריט "תשלומים" ב-sidebar. נבדק בהצלחה עם screenshot (02/07/2026)
 
-### Invoice Email via Resend (02/07/2026, session 2)
-- המשתמש סיפק מפתח Resend API (נשמר ב-backend/.env: RESEND_API_KEY, SENDER_EMAIL=onboarding@resend.dev)
+### Phase 4 - Team Management + Payment Links (02/07/2026, session 2)
+- **ניהול צוות**: workspace concept - owner_id על משתמשי צוות; workspace_of(user) בכל שאילתות ה-CRUD (21 מקומות)
+  - תפקידים: owner (מלא), manager (מלא כולל ניהול צוות), member (ללא מחיקה, ללא ניהול צוות - 403)
+  - endpoints: GET/POST /api/team, PUT/DELETE /api/team/{id}; עמוד /team + nav-team
+- **קישור תשלום ציבורי**: POST /api/invoices/{id}/share-link (idempotent share_token)
+  - ציבורי ללא אימות: GET /api/public/pay/{token}, POST create-order/capture-order
+  - עמוד /pay/:token (PublicPayPage) - לקוח משלם בלי להתחבר; כפתור העתקת קישור בטבלת חשבוניות
+- **מייל**: from = שם בעל העסק, reply_to = מייל ההתחברות שלו (לבקשת המשתמש)
+- המשתמש ביקש לא לחבר את הדומיין agamis.net (נשאר onboarding@resend.dev)
+- נבדק: 42 בדיקות pytest עברו (backend_test.py) + screenshots
+
+### Phase 5 - Subscriptions/Monetization (02/07/2026, session 2)
+- **מודל תמחור (החלטות המשתמש)**: Pro ₪49/חודש או ₪490/שנה, Business ₪99/חודש או ₪990/שנה, לכל החיים ₪3,500 חד-פעמי; ניסיון חינם 3 ימים מוגבל ל-2 פרויקטים; מנוי מתחדש אוטומטית ב-PayPal
+- Backend: PLAN_DEFS, compute_billing, require_active_plan; הרשמה חדשה = plan=trial + trial_ends_at (3 ימים)
+  - endpoints: GET /api/billing/plans|status, POST /api/billing/subscribe|confirm|cancel
+  - PayPal: יצירת Product+Plans אוטומטית (v1/catalogs, v1/billing/plans, cached ב-db.paypal_config); מנויים ב-v1/billing/subscriptions; לכל החיים = הזמנה חד-פעמית
+  - אכיפה: 402 על יצירת פרויקט/לקוח/חשבונית כשלא פעיל; ניסיון מוגבל 2 פרויקטים; ניהול צוות דורש Business/Lifetime (Pro→402)
+  - admin@biztime.com הוגדר plan=lifetime (מיגרציה)
+- Frontend: עמוד /billing (3 כרטיסים + מתג חודשי/שנתי), /billing/return (confirm), באנר ניסיון ב-Layout, nav-billing, הפניה ל-/billing על 402
+- i18n: ~35 מפתחות billing בכל 6 השפות
+- נבדק: iteration_3.json - 57 בדיקות backend + כל זרימות ה-UI עברו 100%
+- 🐛 תוקן ע"י סוכן הבדיקות: import חסר של LanguageSelector ב-RegisterPage (גרם לעמוד הרשמה ריק)
+
+### Invoice Email via Resend (02/07/2026, session 2)- המשתמש סיפק מפתח Resend API (נשמר ב-backend/.env: RESEND_API_KEY, SENDER_EMAIL=onboarding@resend.dev)
 - `POST /api/invoices/{id}/send` - שולח מייל HTML מעוצב (RTL/LTR) ללקוח עם ה-PDF מצורף; טיוטה עוברת אוטומטית ל"נשלחה"
 - UI: כפתור Mail בטבלת חשבוניות (מוצג רק אם ללקוח יש מייל) + banner הצלחה/שגיאה
 - תרגומי email.* בכל 6 השפות; גוף המייל בעברית/אנגלית (שפות אחרות → אנגלית)
@@ -83,26 +105,28 @@
 
 ## Prioritized Backlog
 
-### P0
-- (הושלם 02/07) PayPal LIVE מחובר ופעיל - תשלומים אמיתיים לחשבון המשתמש
-
-### P1
-- אימות דומיין ב-Resend לשליחת מיילים ללקוחות אמיתיים (כרגע רק לכתובת בעל החשבון)
+### P1 (production hardening)
+- PayPal Webhooks למחזור חיי מנוי (ביטול דרך PayPal, כשל חיוב → הורדת plan אוטומטית)
+- ביטול מנוי עם grace period עד סוף תקופת החיוב (כרגע ביטול = חסימה מיידית)
+- ניקוי רשומות app_purchases ישנות בסטטוס created (>24h)
+- אימות דומיין ב-Resend (המשתמש דחה בינתיים - agamis.net לא מאומת, מוגבל למייל בעל החשבון)
+- אימות שתוכנית ILS ב-PayPal live עוברת אישור אמיתי (בדיקת קצה עם תשלום קטן)
 
 ### P2
 - התחברויות חברתיות נוספות: Facebook, Instagram, TikTok, X
 - תזכורות אוטומטיות במייל לחשבוניות באיחור
+- מדור תמחור בדף הנחיתה (הצגת החבילות למבקרים לפני הרשמה)
 
 ### P3
 - דוחות ואנליטיקה מתקדמים
-- מנויים (Free/Pro/Business)
-- ניהול צוות (הרשאות לפי תפקיד)
 
 ### Refactoring (tech debt)
-- server.py כ-1170 שורות - לפצל ל-routes/ (auth, projects, clients, invoices, payments) + models/
+- server.py כ-1800 שורות - לפצל ל-routes/ (auth, projects, clients, invoices, payments, billing, team) + models/
 - CORS_ORIGINS="*" + allow_credentials=True - להגדיר origin מפורש לפני deployment
-- create_paypal_order: origin_url מגיע מהלקוח - להעביר ל-env בפרודקשן
+- origin_url מגיע מהלקוח ב-create-order/subscribe - להעביר ל-env בפרודקשן
 
 ## Known Notes
-- PayPal במצב DEMO (מכוון, באישור המשתמש) עד קבלת מפתחות
+- PayPal במצב LIVE - כסף אמיתי! אין לאשר checkout בבדיקות
+- מיילים נשלחים רק ל-dudiarad@gmail.com עד אימות דומיין ב-Resend
 - אזהרת hydration של <span> בתוך <option> - instrumentation של הסביבה, לא באג באפליקציה
+

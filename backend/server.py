@@ -14,6 +14,7 @@ import bcrypt
 import httpx
 import asyncio
 import base64
+import math
 import resend
 from weasyprint import HTML as WeasyHTML
 from starlette.concurrency import run_in_threadpool
@@ -271,7 +272,7 @@ def compute_billing(owner: dict) -> dict:
         # Legacy users without trial data get a fresh 3-day trial from now
         trial_end = now + timedelta(days=3)
     active = now < trial_end
-    days_left = max(0, (trial_end - now).days + (1 if (trial_end - now).seconds > 0 else 0)) if active else 0
+    days_left = max(0, math.ceil((trial_end - now).total_seconds() / 86400)) if active else 0
     return {"plan": "trial", "is_active": active, "trial_ends_at": trial_end.isoformat(),
             "trial_days_left": days_left, "subscription_id": None}
 
