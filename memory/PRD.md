@@ -43,6 +43,14 @@
 - מודל תשלום ב-UI: כפתור "שלם" לחשבוניות לא-שולמו, מודל עם פירוט + הודעת דמו
 - **עמוד היסטוריית תשלומים** (`/payments`, PaymentsPage.js): כרטיסי סיכום (סה"כ התקבל, הושלמו, ממתינים) + טבלת עסקאות עם חשבונית/לקוח/סכום/אמצעי/סטטוס. פריט תפריט "תשלומים" ב-sidebar. נבדק בהצלחה עם screenshot (02/07/2026)
 
+### Invoice Email via Resend (02/07/2026, session 2)
+- המשתמש סיפק מפתח Resend API (נשמר ב-backend/.env: RESEND_API_KEY, SENDER_EMAIL=onboarding@resend.dev)
+- `POST /api/invoices/{id}/send` - שולח מייל HTML מעוצב (RTL/LTR) ללקוח עם ה-PDF מצורף; טיוטה עוברת אוטומטית ל"נשלחה"
+- UI: כפתור Mail בטבלת חשבוניות (מוצג רק אם ללקוח יש מייל) + banner הצלחה/שגיאה
+- תרגומי email.* בכל 6 השפות; גוף המייל בעברית/אנגלית (שפות אחרות → אנגלית)
+- נבדק: מייל אמיתי נשלח ל-dudiarad@gmail.com (email_id התקבל), סטטוס draft→sent
+- ⚠️ מגבלת Resend ללא דומיין מאומת: שולח מ-onboarding@resend.dev ורק לכתובת בעל החשבון. לשליחה ללקוחות אמיתיים - לאמת דומיין ב-resend.com/domains ולעדכן SENDER_EMAIL
+
 ### PayPal LIVE connected (02/07/2026, session 2)
 - המשתמש סיפק מפתחות Live - אומתו מול api-m.paypal.com (200, app_id APP-5NH7181437777684Y)
 - backend/.env: PAYPAL_MODE="live" + מפתחות Live. מפתחות Sandbox הוחלפו (Sandbox: Ab_SNW... נשמר בהיסטוריית הצ'אט אם צריך לחזור לבדיקות)
@@ -79,7 +87,7 @@
 - (הושלם 02/07) PayPal LIVE מחובר ופעיל - תשלומים אמיתיים לחשבון המשתמש
 
 ### P1
-- שליחת חשבוניות במייל (SendGrid/Resend - המשתמש אמר "נטפל בזה אחר כך", אין מפתח עדיין)
+- אימות דומיין ב-Resend לשליחת מיילים ללקוחות אמיתיים (כרגע רק לכתובת בעל החשבון)
 
 ### P2
 - התחברויות חברתיות נוספות: Facebook, Instagram, TikTok, X

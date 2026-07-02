@@ -12,6 +12,9 @@ import uuid
 from datetime import datetime, timezone, timedelta
 import bcrypt
 import httpx
+import asyncio
+import base64
+import resend
 from weasyprint import HTML as WeasyHTML
 from starlette.concurrency import run_in_threadpool
 
@@ -1075,6 +1078,115 @@ async def get_invoice_pdf(invoice_id: str, request: Request, lang: str = "he"):
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{invoice["invoice_number"]}.pdf"'}
     )
+
+
+# ============= INVOICE EMAIL =============
+
+resend.api_key = os.environ.get("RESEND_API_KEY", "")
+SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "onboarding@resend.dev")
+
+EMAIL_LABELS = {
+    "he": {
+        "subject": "חשבונית", "greeting": "שלום", "intro": "מצורפת חשבונית מספר",
+        "amount": "סכום לתשלום", "due": "תאריך לתשלום",
+        "attached": "החשבונית המלאה מצורפת כקובץ PDF", "regards": "בברכה",
+        "sent_via": "נשלח באמצעות BizTime"
+    },
+    "en": {
+        "subject": "Invoice", "greeting": "Hello", "intro": "Please find attached invoice",
+        "amount": "Amount Due", "due": "Due Date",
+        "attached": "The full invoice is attached as a PDF file", "regards": "Best regards",
+        "sent_via": "Sent via BizTime"
+    }
+}
+
+
+def build_invoice_email_html(invoice, client, user, lang):
+    labels = EMAIL_LABELS.get(lang, EMAIL_LABELS["en"])
+    direction = "rtl" if lang == "he" else "ltr"
+    align = "right" if lang == "he" else "left"
+    symbol = CURRENCY_SYMBOLS.get(invoice.get("currency", "ILS"), invoice.get("currency", ""))
+    return f"""
+    <div dir="{direction}" style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #f9fafb; padding: 24px;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="background: #ffffff; border-radius: 12px; overflow: hidden;">
+        <tr><td style="background: #7c3aed; padding: 20px 24px;">
+          <span style="color: #ffffff; font-size: 24px; font-weight: bold;">BizTime</span>
+        </td></tr>
+        <tr><td style="padding: 24px; text-align: {align};">
+          <p style="font-size: 16px; color: #1f2937;">{labels['greeting']} {client['name']},</p>
+          <p style="font-size: 14px; color: #4b5563;">{labels['intro']} <strong>{invoice['invoice_number']}</strong> ({user['name']}).</p>
+          <table width="100%" cellpadding="8" cellspacing="0" style="background: #f5f3ff; border-radius: 8px; margin: 16px 0;">
+            <tr>
+              <td style="font-size: 14px; color: #4b5563; text-align: {align};">{labels['amount']}</td>
+              <td style="font-size: 20px; font-weight: bold; color: #7c3aed; text-align: {'left' if lang == 'he' else 'right'};">{symbol}{float(invoice['amount']):,.2f}</td>
+            </tr>
+            {f'<tr><td style="font-size: 14px; color: #4b5563; text-align: {align};">{labels["due"]}</td><td style="font-size: 14px; color: #1f2937; text-align: {"left" if lang == "he" else "right"};">{format_pdf_date(invoice.get("due_date"))}</td></tr>' if invoice.get('due_date') else ''}
+          </table>
+          <p style="font-size: 13px; color: #6b7280;">{labels['attached']}.</p>
+          <p style="font-size: 14px; color: #1f2937; margin-top: 24px;">{labels['regards']},<br/><strong>{user['name']}</strong></p>
+        </td></tr>
+        <tr><td style="padding: 12px 24px; border-top: 1px solid #e5e7eb; text-align: center;">
+          <span style="font-size: 11px; color: #9ca3af;">{labels['sent_via']}</span>
+        </td></tr>
+      </table>
+    </div>"""
+
+
+class SendInvoiceRequest(BaseModel):
+    lang: str = "he"
+
+
+@api_router.post("/invoices/{invoice_id}/send")
+async def send_invoice_email(invoice_id: str, send_req: SendInvoiceRequest, request: Request):
+    user = await get_current_user(request)
+
+    invoice = await db.invoices.find_one(
+        {"invoice_id": invoice_id, "user_id": user["user_id"]},
+        {"_id": 0}
+    )
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+
+    if not invoice.get("client_id"):
+        raise HTTPException(status_code=400, detail="Invoice has no client")
+    client_doc = await db.clients.find_one({"client_id": invoice["client_id"]}, {"_id": 0})
+    if not client_doc or not client_doc.get("email"):
+        raise HTTPException(status_code=400, detail="Client has no email address")
+
+    lang = send_req.lang if send_req.lang in EMAIL_LABELS else "en"
+    pdf_lang = send_req.lang if send_req.lang in PDF_LABELS else "en"
+    project_doc = None
+    if invoice.get("project_id"):
+        project_doc = await db.projects.find_one({"project_id": invoice["project_id"]}, {"_id": 0})
+
+    pdf_html = build_invoice_html(invoice, client_doc, project_doc, user, pdf_lang)
+    pdf_bytes = await run_in_threadpool(lambda: WeasyHTML(string=pdf_html).write_pdf())
+
+    labels = EMAIL_LABELS[lang]
+    params = {
+        "from": f"BizTime <{SENDER_EMAIL}>",
+        "to": [client_doc["email"]],
+        "subject": f"{labels['subject']} {invoice['invoice_number']} - {user['name']}",
+        "html": build_invoice_email_html(invoice, client_doc, user, lang),
+        "attachments": [{
+            "filename": f"{invoice['invoice_number']}.pdf",
+            "content": base64.b64encode(pdf_bytes).decode()
+        }]
+    }
+
+    try:
+        result = await asyncio.to_thread(resend.Emails.send, params)
+    except Exception as e:
+        logging.getLogger(__name__).error(f"Failed to send invoice email: {e}")
+        raise HTTPException(status_code=502, detail=f"Email sending failed: {e}")
+
+    if invoice["status"] == "draft":
+        await db.invoices.update_one(
+            {"invoice_id": invoice_id},
+            {"$set": {"status": "sent", "updated_at": datetime.now(timezone.utc)}}
+        )
+
+    return {"status": "sent", "email_id": result.get("id"), "to": client_doc["email"]}
 
 
 # Include the router in the main app

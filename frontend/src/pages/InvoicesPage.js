@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import axios from 'axios';
-import { Plus, Trash2, FileText, Download, CreditCard, CheckCircle, Loader2 } from 'lucide-react';
+import { Plus, Trash2, FileText, Download, CreditCard, CheckCircle, Loader2, Mail } from 'lucide-react';
 import Layout from '../components/Layout';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
@@ -18,6 +18,8 @@ const InvoicesPage = () => {
   const [payInvoice, setPayInvoice] = useState(null);
   const [payState, setPayState] = useState('idle'); // idle, processing, success, error
   const [downloadingId, setDownloadingId] = useState(null);
+  const [sendingId, setSendingId] = useState(null);
+  const [banner, setBanner] = useState(null);
   const [formData, setFormData] = useState({
     client_id: '',
     project_id: '',
@@ -115,6 +117,29 @@ const InvoicesPage = () => {
     }
   };
 
+  const showBanner = (type, text) => {
+    setBanner({ type, text });
+    setTimeout(() => setBanner(null), 5000);
+  };
+
+  const handleSendEmail = async (invoice) => {
+    setSendingId(invoice.invoice_id);
+    try {
+      const res = await axios.post(
+        `${API}/invoices/${invoice.invoice_id}/send`,
+        { lang: i18n.language },
+        { withCredentials: true }
+      );
+      showBanner('success', `${t('email.sent')} (${res.data.to})`);
+      fetchAll();
+    } catch (error) {
+      console.error('Failed to send email:', error);
+      showBanner('error', t('email.failed'));
+    } finally {
+      setSendingId(null);
+    }
+  };
+
   const handlePayClick = (invoice) => {
     setPayInvoice(invoice);
     setPayState('idle');
@@ -167,6 +192,8 @@ const InvoicesPage = () => {
     return client?.name || '-';
   };
 
+  const getClientEmail = (clientId) => clients.find(c => c.client_id === clientId)?.email;
+
   return (
     <Layout>
       <div className="space-y-6" data-testid="invoices-page">
@@ -182,6 +209,15 @@ const InvoicesPage = () => {
             {t('invoices.new')}
           </button>
         </div>
+
+        {banner && (
+          <div
+            className={`px-4 py-3 rounded-lg text-sm font-medium ${banner.type === 'success' ? 'bg-green-50 border border-green-200 text-green-800' : 'bg-red-50 border border-red-200 text-red-800'}`}
+            data-testid="invoice-banner"
+          >
+            {banner.text}
+          </div>
+        )}
 
         {/* Invoices Table */}
         {loading ? (
@@ -266,6 +302,19 @@ const InvoicesPage = () => {
                               data-testid={`pay-invoice-${invoice.invoice_id}`}
                             >
                               <CreditCard className="w-4 h-4" />
+                            </button>
+                          )}
+                          {getClientEmail(invoice.client_id) && (
+                            <button
+                              onClick={() => handleSendEmail(invoice)}
+                              className="text-teal-600 hover:text-teal-800"
+                              title={t('email.send')}
+                              disabled={sendingId === invoice.invoice_id}
+                              data-testid={`send-invoice-${invoice.invoice_id}`}
+                            >
+                              {sendingId === invoice.invoice_id
+                                ? <Loader2 className="w-4 h-4 animate-spin" />
+                                : <Mail className="w-4 h-4" />}
                             </button>
                           )}
                           <button

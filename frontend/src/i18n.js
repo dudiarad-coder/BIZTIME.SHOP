@@ -113,6 +113,10 @@ const resources = {
       "payments.invoiceMarkedPaid": "החשבונית סומנה כשולמה",
       "payments.backToInvoices": "חזרה לחשבוניות",
       
+      "email.send": "שלח במייל ללקוח",
+      "email.sent": "החשבונית נשלחה במייל בהצלחה!",
+      "email.failed": "שליחת המייל נכשלה. ודא שללקוח יש כתובת מייל תקינה.",
+      
       // Common
       "actions": "פעולות",
       "save": "שמור",
@@ -240,6 +244,10 @@ const resources = {
       "payments.invoiceMarkedPaid": "The invoice has been marked as paid",
       "payments.backToInvoices": "Back to Invoices",
       
+      "email.send": "Email to Client",
+      "email.sent": "Invoice emailed successfully!",
+      "email.failed": "Failed to send email. Verify the client has a valid email address.",
+      
       // Common
       "actions": "Actions",
       "save": "Save",
@@ -359,6 +367,10 @@ const resources = {
       "payments.invoiceMarkedPaid": "Счёт отмечен как оплаченный",
       "payments.backToInvoices": "Назад к счетам",
       
+      "email.send": "Отправить клиенту по эл. почте",
+      "email.sent": "Счёт успешно отправлен по эл. почте!",
+      "email.failed": "Не удалось отправить письмо. Проверьте адрес эл. почты клиента.",
+      
       "actions": "Действия",
       "save": "Сохранить",
       "cancel": "Отмена",
@@ -476,6 +488,10 @@ const resources = {
       "payments.failed": "付款失败，请重试。",
       "payments.invoiceMarkedPaid": "发票已标记为已付款",
       "payments.backToInvoices": "返回发票列表",
+      
+      "email.send": "通过邮件发送给客户",
+      "email.sent": "发票已成功通过邮件发送！",
+      "email.failed": "邮件发送失败。请确认客户的邮箱地址有效。",
       
       "actions": "操作",
       "save": "保存",
@@ -595,6 +611,10 @@ const resources = {
       "payments.invoiceMarkedPaid": "चालान को भुगतान किया गया चिह्नित किया गया",
       "payments.backToInvoices": "चालान पर वापस जाएँ",
       
+      "email.send": "ग्राहक को ईमेल भेजें",
+      "email.sent": "चालान सफलतापूर्वक ईमेल किया गया!",
+      "email.failed": "ईमेल भेजने में विफल। सुनिश्चित करें कि ग्राहक का ईमेल पता सही है।",
+      
       "actions": "क्रियाएँ",
       "save": "सहेजें",
       "cancel": "रद्द करें",
@@ -712,6 +732,10 @@ const resources = {
       "payments.failed": "การชำระเงินล้มเหลว กรุณาลองอีกครั้ง",
       "payments.invoiceMarkedPaid": "ใบแจ้งหนี้ถูกทำเครื่องหมายว่าชำระแล้ว",
       "payments.backToInvoices": "กลับไปที่ใบแจ้งหนี้",
+      
+      "email.send": "ส่งอีเมลถึงลูกค้า",
+      "email.sent": "ส่งใบแจ้งหนี้ทางอีเมลสำเร็จ!",
+      "email.failed": "ส่งอีเมลไม่สำเร็จ กรุณาตรวจสอบอีเมลของลูกค้า",
       
       "actions": "การดำเนินการ",
       "save": "บันทึก",
