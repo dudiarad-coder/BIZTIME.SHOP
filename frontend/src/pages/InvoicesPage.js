@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import axios from 'axios';
-import { Plus, Trash2, FileText, Download, CreditCard, CheckCircle, Loader2, Mail } from 'lucide-react';
+import { Plus, Trash2, FileText, Download, CreditCard, CheckCircle, Loader2, Mail, Link2 } from 'lucide-react';
 import Layout from '../components/Layout';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
@@ -137,6 +137,22 @@ const InvoicesPage = () => {
       showBanner('error', t('email.failed'));
     } finally {
       setSendingId(null);
+    }
+  };
+
+  const handleCopyLink = async (invoice) => {
+    try {
+      const res = await axios.post(
+        `${API}/invoices/${invoice.invoice_id}/share-link`,
+        {},
+        { withCredentials: true }
+      );
+      const url = `${window.location.origin}/pay/${res.data.share_token}`;
+      await navigator.clipboard.writeText(url);
+      showBanner('success', t('link.copied'));
+    } catch (error) {
+      console.error('Failed to copy link:', error);
+      showBanner('error', t('error'));
     }
   };
 
@@ -295,14 +311,24 @@ const InvoicesPage = () => {
                       <td className="px-6 py-4 whitespace-nowrap text-sm">
                         <div className="flex items-center gap-3">
                           {invoice.status !== 'paid' && (
-                            <button
-                              onClick={() => handlePayClick(invoice)}
-                              className="flex items-center gap-1 text-blue-600 hover:text-blue-800"
-                              title={t('payments.pay')}
-                              data-testid={`pay-invoice-${invoice.invoice_id}`}
-                            >
-                              <CreditCard className="w-4 h-4" />
-                            </button>
+                            <>
+                              <button
+                                onClick={() => handlePayClick(invoice)}
+                                className="flex items-center gap-1 text-blue-600 hover:text-blue-800"
+                                title={t('payments.pay')}
+                                data-testid={`pay-invoice-${invoice.invoice_id}`}
+                              >
+                                <CreditCard className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => handleCopyLink(invoice)}
+                                className="text-indigo-600 hover:text-indigo-800"
+                                title={t('link.copy')}
+                                data-testid={`copy-link-${invoice.invoice_id}`}
+                              >
+                                <Link2 className="w-4 h-4" />
+                              </button>
+                            </>
                           )}
                           {getClientEmail(invoice.client_id) && (
                             <button

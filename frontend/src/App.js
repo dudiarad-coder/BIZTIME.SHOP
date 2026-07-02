@@ -14,6 +14,8 @@ import ClientsPage from "./pages/ClientsPage";
 import InvoicesPage from "./pages/InvoicesPage";
 import PaymentReturnPage from "./pages/PaymentReturnPage";
 import PaymentsPage from "./pages/PaymentsPage";
+import PublicPayPage from "./pages/PublicPayPage";
+import TeamPage from "./pages/TeamPage";
 
 // Router component to handle session_id detection
 function AppRouter() {
@@ -65,6 +67,15 @@ function AppRouter() {
         }
       />
 
+      <Route path="/pay/:token" element={<PublicPayPage />} />
+      <Route
+        path="/team"
+        element={
+          <ProtectedRoute>
+            <TeamPage />
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/payments"
         element={

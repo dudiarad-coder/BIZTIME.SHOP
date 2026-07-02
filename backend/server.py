@@ -43,6 +43,7 @@ class UserBase(BaseModel):
     name: str
     picture: Optional[str] = None
     role: str = "user"
+    owner_id: Optional[str] = None
     language: str = "he"
     created_at: datetime
 
@@ -217,6 +218,22 @@ async def get_current_user(request: Request) -> dict:
         raise HTTPException(status_code=401, detail="User not found")
     
     return user_doc
+
+
+def workspace_of(user: dict) -> str:
+    return user.get("owner_id") or user["user_id"]
+
+
+def is_team_member(user: dict) -> bool:
+    return bool(user.get("owner_id"))
+
+
+def can_delete(user: dict) -> bool:
+    return not is_team_member(user) or user.get("role") == "manager"
+
+
+def can_manage_team(user: dict) -> bool:
+    return not is_team_member(user) or user.get("role") == "manager"
 
 
 # ============= AUTH ROUTES =============
@@ -436,7 +453,7 @@ async def get_projects(request: Request):
     user = await get_current_user(request)
     
     projects = await db.projects.find(
-        {"user_id": user["user_id"]},
+        {"user_id": workspace_of(user)},
         {"_id": 0}
     ).sort("created_at", -1).to_list(1000)
     
@@ -452,7 +469,7 @@ async def create_project(project_data: ProjectCreate, request: Request):
     
     project_doc = {
         "project_id": project_id,
-        "user_id": user["user_id"],
+        "user_id": workspace_of(user),
         **project_data.model_dump(),
         "spent": 0.0,
         "created_at": now,
@@ -478,7 +495,7 @@ async def update_project(project_id: str, project_data: ProjectUpdate, request: 
     
     # Check if project exists and belongs to user
     existing_project = await db.projects.find_one(
-        {"project_id": project_id, "user_id": user["user_id"]},
+        {"project_id": project_id, "user_id": workspace_of(user)},
         {"_id": 0}
     )
     
@@ -514,9 +531,11 @@ async def update_project(project_id: str, project_data: ProjectUpdate, request: 
 async def delete_project(project_id: str, request: Request):
     """Delete project"""
     user = await get_current_user(request)
+    if not can_delete(user):
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
     
     result = await db.projects.delete_one(
-        {"project_id": project_id, "user_id": user["user_id"]}
+        {"project_id": project_id, "user_id": workspace_of(user)}
     )
     
     if result.deleted_count == 0:
@@ -533,7 +552,7 @@ async def get_clients(request: Request):
     user = await get_current_user(request)
     
     clients = await db.clients.find(
-        {"user_id": user["user_id"]},
+        {"user_id": workspace_of(user)},
         {"_id": 0}
     ).sort("created_at", -1).to_list(1000)
     
@@ -549,7 +568,7 @@ async def create_client(client_data: ClientCreate, request: Request):
     
     client_doc = {
         "client_id": client_id,
-        "user_id": user["user_id"],
+        "user_id": workspace_of(user),
         **client_data.model_dump(),
         "created_at": now,
         "updated_at": now
@@ -566,7 +585,7 @@ async def update_client(client_id: str, client_data: ClientUpdate, request: Requ
     
     # Check if client exists and belongs to user
     existing_client = await db.clients.find_one(
-        {"client_id": client_id, "user_id": user["user_id"]},
+        {"client_id": client_id, "user_id": workspace_of(user)},
         {"_id": 0}
     )
     
@@ -594,9 +613,11 @@ async def update_client(client_id: str, client_data: ClientUpdate, request: Requ
 async def delete_client(client_id: str, request: Request):
     """Delete client"""
     user = await get_current_user(request)
+    if not can_delete(user):
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
     
     result = await db.clients.delete_one(
-        {"client_id": client_id, "user_id": user["user_id"]}
+        {"client_id": client_id, "user_id": workspace_of(user)}
     )
     
     if result.deleted_count == 0:
@@ -613,7 +634,7 @@ async def get_invoices(request: Request):
     user = await get_current_user(request)
     
     invoices = await db.invoices.find(
-        {"user_id": user["user_id"]},
+        {"user_id": workspace_of(user)},
         {"_id": 0}
     ).sort("created_at", -1).to_list(1000)
     
@@ -628,12 +649,12 @@ async def create_invoice(invoice_data: InvoiceCreate, request: Request):
     now = datetime.now(timezone.utc)
     
     # Generate invoice number
-    invoice_count = await db.invoices.count_documents({"user_id": user["user_id"]})
+    invoice_count = await db.invoices.count_documents({"user_id": workspace_of(user)})
     invoice_number = f"INV-{invoice_count + 1:05d}"
     
     invoice_doc = {
         "invoice_id": invoice_id,
-        "user_id": user["user_id"],
+        "user_id": workspace_of(user),
         "invoice_number": invoice_number,
         **invoice_data.model_dump(),
         "status": "draft",
@@ -663,7 +684,7 @@ async def update_invoice(invoice_id: str, invoice_data: InvoiceUpdate, request: 
     
     # Check if invoice exists and belongs to user
     existing_invoice = await db.invoices.find_one(
-        {"invoice_id": invoice_id, "user_id": user["user_id"]},
+        {"invoice_id": invoice_id, "user_id": workspace_of(user)},
         {"_id": 0}
     )
     
@@ -701,9 +722,11 @@ async def update_invoice(invoice_id: str, invoice_data: InvoiceUpdate, request: 
 async def delete_invoice(invoice_id: str, request: Request):
     """Delete invoice"""
     user = await get_current_user(request)
+    if not can_delete(user):
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
     
     result = await db.invoices.delete_one(
-        {"invoice_id": invoice_id, "user_id": user["user_id"]}
+        {"invoice_id": invoice_id, "user_id": workspace_of(user)}
     )
     
     if result.deleted_count == 0:
@@ -718,7 +741,7 @@ async def delete_invoice(invoice_id: str, request: Request):
 async def get_dashboard_stats(request: Request):
     """Get dashboard statistics"""
     user = await get_current_user(request)
-    user_id = user["user_id"]
+    user_id = workspace_of(user)
     
     # Count projects
     total_projects = await db.projects.count_documents({"user_id": user_id})
@@ -793,7 +816,7 @@ async def create_paypal_order(order_req: CreateOrderRequest, request: Request):
     user = await get_current_user(request)
 
     invoice = await db.invoices.find_one(
-        {"invoice_id": order_req.invoice_id, "user_id": user["user_id"]},
+        {"invoice_id": order_req.invoice_id, "user_id": workspace_of(user)},
         {"_id": 0}
     )
     if not invoice:
@@ -810,7 +833,7 @@ async def create_paypal_order(order_req: CreateOrderRequest, request: Request):
         order_id = f"DEMO-{uuid.uuid4().hex[:16].upper()}"
         await db.payment_transactions.insert_one({
             "payment_id": f"pay_{uuid.uuid4().hex[:12]}",
-            "user_id": user["user_id"],
+            "user_id": workspace_of(user),
             "invoice_id": invoice["invoice_id"],
             "provider": "paypal",
             "mode": "demo",
@@ -854,7 +877,7 @@ async def create_paypal_order(order_req: CreateOrderRequest, request: Request):
     )
     await db.payment_transactions.insert_one({
         "payment_id": f"pay_{uuid.uuid4().hex[:12]}",
-        "user_id": user["user_id"],
+        "user_id": workspace_of(user),
         "invoice_id": invoice["invoice_id"],
         "provider": "paypal",
         "mode": PAYPAL_MODE,
@@ -873,7 +896,7 @@ async def capture_paypal_order(capture_req: CaptureOrderRequest, request: Reques
     user = await get_current_user(request)
 
     txn = await db.payment_transactions.find_one(
-        {"paypal_order_id": capture_req.order_id, "user_id": user["user_id"]},
+        {"paypal_order_id": capture_req.order_id, "user_id": workspace_of(user)},
         {"_id": 0}
     )
     if not txn:
@@ -914,7 +937,7 @@ async def capture_paypal_order(capture_req: CaptureOrderRequest, request: Reques
 async def get_payment_transactions(request: Request):
     user = await get_current_user(request)
     return await db.payment_transactions.find(
-        {"user_id": user["user_id"]}, {"_id": 0}
+        {"user_id": workspace_of(user)}, {"_id": 0}
     ).sort("created_at", -1).to_list(1000)
 
 
@@ -1057,7 +1080,7 @@ async def get_invoice_pdf(invoice_id: str, request: Request, lang: str = "he"):
     user = await get_current_user(request)
 
     invoice = await db.invoices.find_one(
-        {"invoice_id": invoice_id, "user_id": user["user_id"]},
+        {"invoice_id": invoice_id, "user_id": workspace_of(user)},
         {"_id": 0}
     )
     if not invoice:
@@ -1141,7 +1164,7 @@ async def send_invoice_email(invoice_id: str, send_req: SendInvoiceRequest, requ
     user = await get_current_user(request)
 
     invoice = await db.invoices.find_one(
-        {"invoice_id": invoice_id, "user_id": user["user_id"]},
+        {"invoice_id": invoice_id, "user_id": workspace_of(user)},
         {"_id": 0}
     )
     if not invoice:
@@ -1187,6 +1210,265 @@ async def send_invoice_email(invoice_id: str, send_req: SendInvoiceRequest, requ
         )
 
     return {"status": "sent", "email_id": result.get("id"), "to": client_doc["email"]}
+
+
+# ============= TEAM MANAGEMENT =============
+
+class TeamMemberCreate(BaseModel):
+    name: str
+    email: EmailStr
+    password: str
+    role: str = "member"  # member, manager
+
+
+class TeamMemberUpdate(BaseModel):
+    role: str
+
+
+@api_router.get("/team")
+async def get_team(request: Request):
+    user = await get_current_user(request)
+    ws = workspace_of(user)
+
+    owner = await db.users.find_one({"user_id": ws}, {"_id": 0})
+    members = await db.users.find({"owner_id": ws}, {"_id": 0}).to_list(200)
+
+    result = []
+    if owner:
+        result.append({
+            "user_id": owner["user_id"], "name": owner["name"], "email": owner["email"],
+            "role": "owner", "is_owner": True, "created_at": owner.get("created_at")
+        })
+    for m in members:
+        result.append({
+            "user_id": m["user_id"], "name": m["name"], "email": m["email"],
+            "role": m.get("role", "member"), "is_owner": False, "created_at": m.get("created_at")
+        })
+    return result
+
+
+@api_router.post("/team")
+async def add_team_member(member_data: TeamMemberCreate, request: Request):
+    user = await get_current_user(request)
+    if not can_manage_team(user):
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    if member_data.role not in ("member", "manager"):
+        raise HTTPException(status_code=400, detail="Invalid role")
+    if len(member_data.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+
+    existing = await db.users.find_one({"email": member_data.email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+
+    now = datetime.now(timezone.utc)
+    new_member = {
+        "user_id": f"user_{uuid.uuid4().hex[:12]}",
+        "email": member_data.email,
+        "password": hash_password(member_data.password),
+        "name": member_data.name,
+        "picture": None,
+        "role": member_data.role,
+        "owner_id": workspace_of(user),
+        "language": user.get("language", "he"),
+        "created_at": now
+    }
+    await db.users.insert_one(new_member)
+    return {
+        "user_id": new_member["user_id"], "name": new_member["name"],
+        "email": new_member["email"], "role": new_member["role"], "is_owner": False,
+        "created_at": now
+    }
+
+
+@api_router.put("/team/{member_id}")
+async def update_team_member(member_id: str, member_data: TeamMemberUpdate, request: Request):
+    user = await get_current_user(request)
+    if not can_manage_team(user):
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    if member_data.role not in ("member", "manager"):
+        raise HTTPException(status_code=400, detail="Invalid role")
+
+    result = await db.users.update_one(
+        {"user_id": member_id, "owner_id": workspace_of(user)},
+        {"$set": {"role": member_data.role}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Team member not found")
+    return {"message": "Role updated"}
+
+
+@api_router.delete("/team/{member_id}")
+async def remove_team_member(member_id: str, request: Request):
+    user = await get_current_user(request)
+    if not can_manage_team(user):
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    if member_id == user["user_id"]:
+        raise HTTPException(status_code=400, detail="Cannot remove yourself")
+
+    result = await db.users.delete_one({"user_id": member_id, "owner_id": workspace_of(user)})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Team member not found")
+    await db.user_sessions.delete_many({"user_id": member_id})
+    return {"message": "Team member removed"}
+
+
+# ============= PUBLIC PAYMENT LINK =============
+
+@api_router.post("/invoices/{invoice_id}/share-link")
+async def create_share_link(invoice_id: str, request: Request):
+    user = await get_current_user(request)
+    invoice = await db.invoices.find_one(
+        {"invoice_id": invoice_id, "user_id": workspace_of(user)},
+        {"_id": 0}
+    )
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+
+    share_token = invoice.get("share_token")
+    if not share_token:
+        share_token = uuid.uuid4().hex
+        await db.invoices.update_one(
+            {"invoice_id": invoice_id},
+            {"$set": {"share_token": share_token}}
+        )
+    return {"share_token": share_token}
+
+
+async def get_invoice_by_share_token(share_token: str) -> dict:
+    invoice = await db.invoices.find_one({"share_token": share_token}, {"_id": 0})
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    return invoice
+
+
+@api_router.get("/public/pay/{share_token}")
+async def get_public_invoice(share_token: str):
+    invoice = await get_invoice_by_share_token(share_token)
+    owner = await db.users.find_one({"user_id": invoice["user_id"]}, {"_id": 0})
+    client_doc = None
+    if invoice.get("client_id"):
+        client_doc = await db.clients.find_one({"client_id": invoice["client_id"]}, {"_id": 0})
+    return {
+        "invoice_number": invoice["invoice_number"],
+        "amount": invoice["amount"],
+        "currency": invoice.get("currency", "ILS"),
+        "status": invoice["status"],
+        "due_date": invoice.get("due_date"),
+        "notes": invoice.get("notes"),
+        "business_name": owner["name"] if owner else "BizTime",
+        "client_name": client_doc["name"] if client_doc else None,
+        "payment_mode": PAYPAL_MODE if paypal_configured() else "demo"
+    }
+
+
+class PublicCreateOrderRequest(BaseModel):
+    origin_url: str
+
+
+@api_router.post("/public/pay/{share_token}/create-order")
+async def public_create_order(share_token: str, order_req: PublicCreateOrderRequest):
+    invoice = await get_invoice_by_share_token(share_token)
+    if invoice["status"] == "paid":
+        raise HTTPException(status_code=400, detail="Invoice already paid")
+
+    amount = float(invoice["amount"])
+    currency = invoice.get("currency", "ILS")
+    now = datetime.now(timezone.utc)
+
+    if not paypal_configured():
+        order_id = f"DEMO-{uuid.uuid4().hex[:16].upper()}"
+        await db.payment_transactions.insert_one({
+            "payment_id": f"pay_{uuid.uuid4().hex[:12]}",
+            "user_id": invoice["user_id"],
+            "invoice_id": invoice["invoice_id"],
+            "provider": "paypal", "mode": "demo",
+            "paypal_order_id": order_id,
+            "amount": amount, "currency": currency, "status": "created",
+            "source": "payment_link",
+            "created_at": now.isoformat(), "updated_at": now.isoformat()
+        })
+        return {"demo": True, "order_id": order_id}
+
+    token = await get_paypal_token()
+    async with httpx.AsyncClient() as http:
+        resp = await http.post(
+            f"{PAYPAL_BASE}/v2/checkout/orders",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={
+                "intent": "CAPTURE",
+                "purchase_units": [{
+                    "reference_id": invoice["invoice_id"],
+                    "description": f"Invoice {invoice['invoice_number']}",
+                    "amount": {"currency_code": currency, "value": f"{amount:.2f}"}
+                }],
+                "application_context": {
+                    "brand_name": "BizTime",
+                    "user_action": "PAY_NOW",
+                    "return_url": f"{order_req.origin_url}/pay/{share_token}",
+                    "cancel_url": f"{order_req.origin_url}/pay/{share_token}"
+                }
+            }
+        )
+    if resp.status_code not in (200, 201):
+        logging.getLogger(__name__).error(f"PayPal public order creation failed: {resp.text}")
+        raise HTTPException(status_code=502, detail="PayPal order creation failed")
+
+    order = resp.json()
+    approve_url = next(
+        (link["href"] for link in order.get("links", []) if link.get("rel") in ("approve", "payer-action")),
+        None
+    )
+    await db.payment_transactions.insert_one({
+        "payment_id": f"pay_{uuid.uuid4().hex[:12]}",
+        "user_id": invoice["user_id"],
+        "invoice_id": invoice["invoice_id"],
+        "provider": "paypal", "mode": PAYPAL_MODE,
+        "paypal_order_id": order["id"],
+        "amount": amount, "currency": currency, "status": "created",
+        "source": "payment_link",
+        "created_at": now.isoformat(), "updated_at": now.isoformat()
+    })
+    return {"demo": False, "order_id": order["id"], "approve_url": approve_url}
+
+
+@api_router.post("/public/pay/{share_token}/capture-order")
+async def public_capture_order(share_token: str, capture_req: CaptureOrderRequest):
+    invoice = await get_invoice_by_share_token(share_token)
+    txn = await db.payment_transactions.find_one(
+        {"paypal_order_id": capture_req.order_id, "invoice_id": invoice["invoice_id"]},
+        {"_id": 0}
+    )
+    if not txn:
+        raise HTTPException(status_code=404, detail="Payment not found")
+    if txn["status"] == "completed":
+        return {"status": "COMPLETED", "already_captured": True}
+
+    now = datetime.now(timezone.utc)
+    if txn["mode"] == "demo":
+        capture_status = "COMPLETED"
+    else:
+        token = await get_paypal_token()
+        async with httpx.AsyncClient() as http:
+            resp = await http.post(
+                f"{PAYPAL_BASE}/v2/checkout/orders/{capture_req.order_id}/capture",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            )
+        if resp.status_code not in (200, 201):
+            logging.getLogger(__name__).error(f"PayPal public capture failed: {resp.text}")
+            raise HTTPException(status_code=502, detail="PayPal capture failed")
+        capture_status = resp.json().get("status", "FAILED")
+
+    if capture_status == "COMPLETED":
+        await db.payment_transactions.update_one(
+            {"paypal_order_id": capture_req.order_id},
+            {"$set": {"status": "completed", "updated_at": now.isoformat()}}
+        )
+        await db.invoices.update_one(
+            {"invoice_id": txn["invoice_id"]},
+            {"$set": {"status": "paid", "updated_at": now}}
+        )
+    return {"status": capture_status}
 
 
 # Include the router in the main app

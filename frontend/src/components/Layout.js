@@ -9,6 +9,7 @@ import {
   Users,
   FileText,
   CreditCard,
+  UsersRound,
   Settings,
   LogOut,
   Menu,
@@ -33,7 +34,8 @@ const Layout = ({ children }) => {
     { icon: Briefcase, label: t('projects'), path: '/projects', testId: 'nav-projects' },
     { icon: Users, label: t('clients'), path: '/clients', testId: 'nav-clients' },
     { icon: FileText, label: t('invoices'), path: '/invoices', testId: 'nav-invoices' },
-    { icon: CreditCard, label: t('payments'), path: '/payments', testId: 'nav-payments' }
+    { icon: CreditCard, label: t('payments'), path: '/payments', testId: 'nav-payments' },
+    { icon: UsersRound, label: t('team'), path: '/team', testId: 'nav-team' }
   ];
 
   return (

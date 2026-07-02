@@ -232,12 +232,12 @@ class TestPayments:
         r = requests.get(f"{API}/payments/config")
         assert r.status_code == 401
 
-    def test_payments_config_returns_demo(self, admin_session):
+    def test_payments_config_returns_mode(self, admin_session):
         r = admin_session.get(f"{API}/payments/config")
         assert r.status_code == 200
         data = r.json()
         assert data["provider"] == "paypal"
-        assert data["mode"] == "demo"  # PAYPAL_CLIENT_ID/SECRET empty
+        assert data["mode"] in ("demo", "sandbox", "live")
 
     def test_create_order_invoice_not_found(self, admin_session):
         r = admin_session.post(f"{API}/payments/paypal/create-order", json={
@@ -261,6 +261,11 @@ class TestPayments:
         admin_session.delete(f"{API}/clients/{c['client_id']}")
 
     def test_full_payment_flow_demo(self, admin_session):
+        # Skip full demo flow if PAYPAL is configured in live/sandbox
+        cfg = admin_session.get(f"{API}/payments/config").json()
+        if cfg["mode"] != "demo":
+            pytest.skip(f"PayPal in {cfg['mode']} mode - skipping demo capture flow")
+
         # Setup: unpaid invoice
         c = admin_session.post(f"{API}/clients", json={"name": "TEST_PayClient2"}).json()
         inv = admin_session.post(f"{API}/invoices", json={
@@ -368,3 +373,289 @@ class TestInvoicePDF:
     def test_pdf_requires_auth(self):
         r = requests.get(f"{API}/invoices/anything/pdf")
         assert r.status_code == 401
+
+
+
+# ---------- Share Link + Public Payment ----------
+WORKER_EMAIL = "worker@biztime.com"
+WORKER_PASSWORD = "Worker123!"
+
+
+@pytest.fixture(scope="session")
+def worker_session():
+    s = requests.Session()
+    r = s.post(f"{API}/auth/login", json={"email": WORKER_EMAIL, "password": WORKER_PASSWORD})
+    if r.status_code != 200:
+        pytest.skip(f"Worker login failed: {r.status_code} {r.text}")
+    return s
+
+
+class TestShareLink:
+    def test_share_link_creates_token(self, admin_session):
+        c = admin_session.post(f"{API}/clients", json={"name": "TEST_ShareClient"}).json()
+        inv = admin_session.post(f"{API}/invoices", json={
+            "client_id": c["client_id"], "amount": 300.0, "currency": "ILS"
+        }).json()
+        try:
+            r = admin_session.post(f"{API}/invoices/{inv['invoice_id']}/share-link")
+            assert r.status_code == 200, r.text
+            data = r.json()
+            assert "share_token" in data
+            token = data["share_token"]
+            assert len(token) >= 20
+            # Idempotent: second call returns same token
+            r2 = admin_session.post(f"{API}/invoices/{inv['invoice_id']}/share-link")
+            assert r2.status_code == 200
+            assert r2.json()["share_token"] == token
+        finally:
+            admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_share_link_not_found(self, admin_session):
+        r = admin_session.post(f"{API}/invoices/nonexistent_id/share-link")
+        assert r.status_code == 404
+
+    def test_share_link_requires_auth(self):
+        r = requests.post(f"{API}/invoices/anything/share-link")
+        assert r.status_code == 401
+
+
+class TestPublicPay:
+    def test_public_pay_get_no_auth(self, admin_session):
+        c = admin_session.post(f"{API}/clients", json={"name": "TEST_PubClient"}).json()
+        inv = admin_session.post(f"{API}/invoices", json={
+            "client_id": c["client_id"], "amount": 250.0, "currency": "ILS"
+        }).json()
+        try:
+            token = admin_session.post(f"{API}/invoices/{inv['invoice_id']}/share-link").json()["share_token"]
+            # Fetch WITHOUT auth (fresh session)
+            r = requests.get(f"{API}/public/pay/{token}")
+            assert r.status_code == 200, r.text
+            data = r.json()
+            assert data["invoice_number"] == inv["invoice_number"]
+            assert data["amount"] == 250.0
+            assert data["client_name"] == "TEST_PubClient"
+            assert "business_name" in data
+            assert "payment_mode" in data
+            assert data["payment_mode"] in ("demo", "sandbox", "live")
+        finally:
+            admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_public_pay_invalid_token(self):
+        r = requests.get(f"{API}/public/pay/notarealtoken12345")
+        assert r.status_code == 404
+
+    def test_public_create_order_no_auth(self, admin_session):
+        # Uses the existing sent invoice token provided by main agent for realism,
+        # but also creates own to avoid affecting real data.
+        c = admin_session.post(f"{API}/clients", json={"name": "TEST_PubOrderClient"}).json()
+        inv = admin_session.post(f"{API}/invoices", json={
+            "client_id": c["client_id"], "amount": 100.0, "currency": "ILS"
+        }).json()
+        try:
+            token = admin_session.post(f"{API}/invoices/{inv['invoice_id']}/share-link").json()["share_token"]
+            # Create order WITHOUT auth
+            r = requests.post(
+                f"{API}/public/pay/{token}/create-order",
+                json={"origin_url": "https://example.com"}
+            )
+            assert r.status_code == 200, r.text
+            data = r.json()
+            assert "order_id" in data
+            if data.get("demo"):
+                assert data["order_id"].startswith("DEMO-")
+            else:
+                # LIVE / sandbox: must have approve_url pointing to paypal
+                assert "approve_url" in data and data["approve_url"]
+                assert "paypal.com" in data["approve_url"]
+        finally:
+            admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_public_create_order_paid_returns_400(self, admin_session):
+        c = admin_session.post(f"{API}/clients", json={"name": "TEST_PubPaidClient"}).json()
+        inv = admin_session.post(f"{API}/invoices", json={
+            "client_id": c["client_id"], "amount": 90.0, "currency": "ILS"
+        }).json()
+        try:
+            token = admin_session.post(f"{API}/invoices/{inv['invoice_id']}/share-link").json()["share_token"]
+            admin_session.put(f"{API}/invoices/{inv['invoice_id']}", json={"status": "paid"})
+            r = requests.post(
+                f"{API}/public/pay/{token}/create-order",
+                json={"origin_url": "https://example.com"}
+            )
+            assert r.status_code == 400
+        finally:
+            admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+
+# ---------- Team Management ----------
+class TestTeam:
+    def test_get_team_lists_owner(self, admin_session):
+        r = admin_session.get(f"{API}/team")
+        assert r.status_code == 200
+        members = r.json()
+        assert isinstance(members, list)
+        owners = [m for m in members if m.get("is_owner")]
+        assert len(owners) == 1
+        assert owners[0]["email"] == ADMIN_EMAIL
+        assert owners[0]["role"] == "owner"
+
+    def test_team_crud_full_flow(self, admin_session):
+        email = f"testmember_{uuid.uuid4().hex[:8]}@biztime.com"
+        # Create
+        r = admin_session.post(f"{API}/team", json={
+            "name": "TEST Member", "email": email, "password": "Member123!", "role": "member"
+        })
+        assert r.status_code == 200, r.text
+        m = r.json()
+        assert m["email"] == email
+        assert m["role"] == "member"
+        assert m["is_owner"] is False
+        mid = m["user_id"]
+        try:
+            # Verify in list
+            listing = admin_session.get(f"{API}/team").json()
+            assert any(x["user_id"] == mid for x in listing)
+
+            # Duplicate email -> 400
+            r = admin_session.post(f"{API}/team", json={
+                "name": "Dup", "email": email, "password": "Xxx1234!", "role": "member"
+            })
+            assert r.status_code == 400
+
+            # Invalid role -> 400
+            r = admin_session.post(f"{API}/team", json={
+                "name": "Bad", "email": f"bad_{uuid.uuid4().hex[:6]}@x.com", "password": "Xxx1234!", "role": "admin"
+            })
+            assert r.status_code == 400
+
+            # Short password -> 400
+            r = admin_session.post(f"{API}/team", json={
+                "name": "Short", "email": f"short_{uuid.uuid4().hex[:6]}@x.com", "password": "abc", "role": "member"
+            })
+            assert r.status_code == 400
+
+            # Update role -> manager
+            r = admin_session.put(f"{API}/team/{mid}", json={"role": "manager"})
+            assert r.status_code == 200
+            listing = admin_session.get(f"{API}/team").json()
+            row = next(x for x in listing if x["user_id"] == mid)
+            assert row["role"] == "manager"
+        finally:
+            # Delete
+            r = admin_session.delete(f"{API}/team/{mid}")
+            assert r.status_code == 200
+            listing = admin_session.get(f"{API}/team").json()
+            assert not any(x["user_id"] == mid for x in listing)
+
+    def test_team_self_removal_blocked(self, admin_session):
+        me = admin_session.get(f"{API}/auth/me").json()
+        r = admin_session.delete(f"{API}/team/{me['user_id']}")
+        assert r.status_code == 400
+
+    def test_team_requires_auth(self):
+        assert requests.get(f"{API}/team").status_code == 401
+        assert requests.post(f"{API}/team", json={"name": "x", "email": "x@x.com", "password": "yyyyyy", "role": "member"}).status_code == 401
+
+
+# ---------- Worker (member role) permissions ----------
+class TestWorkerPermissions:
+    def test_worker_sees_admin_workspace(self, admin_session, worker_session):
+        admin_invs = {i["invoice_id"] for i in admin_session.get(f"{API}/invoices").json()}
+        worker_invs = {i["invoice_id"] for i in worker_session.get(f"{API}/invoices").json()}
+        # Worker sees same invoice set as admin (shared workspace)
+        assert admin_invs == worker_invs, f"Workspace diverged: admin={len(admin_invs)} worker={len(worker_invs)}"
+
+    def test_worker_cannot_delete_invoice(self, admin_session, worker_session):
+        c = admin_session.post(f"{API}/clients", json={"name": "TEST_WorkerCli"}).json()
+        inv = admin_session.post(f"{API}/invoices", json={"client_id": c["client_id"], "amount": 50.0}).json()
+        try:
+            r = worker_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+            assert r.status_code == 403
+        finally:
+            admin_session.delete(f"{API}/invoices/{inv['invoice_id']}")
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_worker_cannot_delete_project(self, admin_session, worker_session):
+        p = admin_session.post(f"{API}/projects", json={"title": "TEST_WorkerProj"}).json()
+        try:
+            r = worker_session.delete(f"{API}/projects/{p['project_id']}")
+            assert r.status_code == 403
+        finally:
+            admin_session.delete(f"{API}/projects/{p['project_id']}")
+
+    def test_worker_cannot_delete_client(self, admin_session, worker_session):
+        c = admin_session.post(f"{API}/clients", json={"name": "TEST_WorkerCli2"}).json()
+        try:
+            r = worker_session.delete(f"{API}/clients/{c['client_id']}")
+            assert r.status_code == 403
+        finally:
+            admin_session.delete(f"{API}/clients/{c['client_id']}")
+
+    def test_worker_cannot_manage_team(self, worker_session):
+        # POST
+        r = worker_session.post(f"{API}/team", json={
+            "name": "X", "email": f"x_{uuid.uuid4().hex[:6]}@x.com", "password": "yyyyyy", "role": "member"
+        })
+        assert r.status_code == 403
+        # PUT
+        r = worker_session.put(f"{API}/team/some_id", json={"role": "manager"})
+        assert r.status_code == 403
+        # DELETE
+        r = worker_session.delete(f"{API}/team/some_id")
+        assert r.status_code == 403
+
+    def test_worker_can_create_and_edit(self, worker_session):
+        # Worker CAN create clients/projects/invoices in owner workspace
+        c = worker_session.post(f"{API}/clients", json={"name": "TEST_WorkerCreated"})
+        assert c.status_code == 200
+        cid = c.json()["client_id"]
+        p = worker_session.post(f"{API}/projects", json={"title": "TEST_WorkerProject"})
+        assert p.status_code == 200
+        pid = p.json()["project_id"]
+        # Edit
+        r = worker_session.put(f"{API}/projects/{pid}", json={"status": "completed"})
+        assert r.status_code == 200
+        assert r.json()["status"] == "completed"
+        # Cleanup via worker? No - worker cannot delete. Use requests via admin.
+        s = requests.Session()
+        s.post(f"{API}/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
+        s.delete(f"{API}/projects/{pid}")
+        s.delete(f"{API}/clients/{cid}")
+
+    def test_worker_promoted_to_manager_can_delete(self, admin_session, worker_session):
+        """Promote worker->manager, verify delete + team access, then revert to member."""
+        # Find worker user_id from team list
+        team = admin_session.get(f"{API}/team").json()
+        worker = next((m for m in team if m["email"] == WORKER_EMAIL), None)
+        assert worker is not None, "worker@biztime.com not in team list"
+        worker_id = worker["user_id"]
+        original_role = worker["role"]
+
+        try:
+            # Promote to manager
+            r = admin_session.put(f"{API}/team/{worker_id}", json={"role": "manager"})
+            assert r.status_code == 200
+
+            # Re-authenticate worker to pick up new role
+            ws = requests.Session()
+            r = ws.post(f"{API}/auth/login", json={"email": WORKER_EMAIL, "password": WORKER_PASSWORD})
+            assert r.status_code == 200
+
+            # Manager CAN delete resources
+            c = admin_session.post(f"{API}/clients", json={"name": "TEST_MgrCli"}).json()
+            r = ws.delete(f"{API}/clients/{c['client_id']}")
+            assert r.status_code == 200, r.text
+
+            # Manager CAN access team endpoints (GET at least)
+            r = ws.get(f"{API}/team")
+            assert r.status_code == 200
+        finally:
+            # Restore to original role (member)
+            admin_session.put(f"{API}/team/{worker_id}", json={"role": original_role or "member"})
+            after = admin_session.get(f"{API}/team").json()
+            restored = next(m for m in after if m["user_id"] == worker_id)
+            assert restored["role"] == (original_role or "member")
