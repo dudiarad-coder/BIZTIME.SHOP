@@ -1067,7 +1067,7 @@ async def get_invoice_pdf(invoice_id: str, request: Request, lang: str = "he"):
     if invoice.get("project_id"):
         project_doc = await db.projects.find_one({"project_id": invoice["project_id"]}, {"_id": 0})
 
-    html = build_invoice_html(invoice, client_doc, project_doc, user, lang if lang in PDF_LABELS else "he")
+    html = build_invoice_html(invoice, client_doc, project_doc, user, lang if lang in PDF_LABELS else "en")
     pdf_bytes = await run_in_threadpool(lambda: WeasyHTML(string=html).write_pdf())
 
     return Response(

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
-import { Globe, UserPlus } from 'lucide-react';
+import { UserPlus } from 'lucide-react';
 
 const RegisterPage = () => {
   const { t, i18n } = useTranslation();
@@ -16,10 +16,6 @@ const RegisterPage = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const isRTL = i18n.language === 'he';
-
-  const toggleLanguage = () => {
-    i18n.changeLanguage(i18n.language === 'he' ? 'en' : 'he');
-  };
 
   const handleRegister = async (e) => {
     e.preventDefault();
@@ -55,13 +51,7 @@ const RegisterPage = () => {
         <div className="bg-white/10 backdrop-blur-lg rounded-2xl p-8 shadow-2xl">
           <div className="flex justify-between items-center mb-6">
             <h2 className="text-2xl font-bold text-white">{t('register')}</h2>
-            <button
-              onClick={toggleLanguage}
-              className="flex items-center gap-2 px-3 py-1 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors text-sm"
-            >
-              <Globe className="w-4 h-4" />
-              {i18n.language === 'he' ? 'EN' : 'HE'}
-            </button>
+            <LanguageSelector variant="dark" />
           </div>
 
           {error && (

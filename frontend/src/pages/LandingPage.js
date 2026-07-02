@@ -1,16 +1,13 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Briefcase, Users, FileText, BarChart3, Globe } from 'lucide-react';
+import { LanguageSelector } from '../components/LanguageSelector';
+import { Briefcase, Users, FileText, BarChart3 } from 'lucide-react';
 
 const LandingPage = () => {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const isRTL = i18n.language === 'he';
-
-  const toggleLanguage = () => {
-    i18n.changeLanguage(i18n.language === 'he' ? 'en' : 'he');
-  };
 
   return (
     <div className={`min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 ${isRTL ? 'rtl' : 'ltr'}`}>
@@ -22,14 +19,7 @@ const LandingPage = () => {
             <p className="text-sm text-purple-200">{t('appSubtitle')}</p>
           </div>
           <div className="flex gap-4">
-            <button
-              onClick={toggleLanguage}
-              className="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors"
-              data-testid="language-toggle"
-            >
-              <Globe className="w-4 h-4" />
-              {i18n.language === 'he' ? 'English' : 'עברית'}
-            </button>
+            <LanguageSelector variant="dark" />
             <button
               onClick={() => navigate('/login')}
               className="px-6 py-2 bg-white text-purple-900 font-semibold rounded-lg hover:bg-purple-50 transition-colors"

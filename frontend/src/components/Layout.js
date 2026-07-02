@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
+import { LanguageSelector } from './LanguageSelector';
 import {
   LayoutDashboard,
   Briefcase,
@@ -11,8 +12,7 @@ import {
   Settings,
   LogOut,
   Menu,
-  X,
-  Globe
+  X
 } from 'lucide-react';
 
 const Layout = ({ children }) => {
@@ -22,10 +22,6 @@ const Layout = ({ children }) => {
   const { user, logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const isRTL = i18n.language === 'he';
-
-  const toggleLanguage = () => {
-    i18n.changeLanguage(i18n.language === 'he' ? 'en' : 'he');
-  };
 
   const handleLogout = async () => {
     await logout();
@@ -117,16 +113,9 @@ const Layout = ({ children }) => {
               </div>
             </div>
             
-            <button
-              onClick={toggleLanguage}
-              className="flex items-center gap-2 w-full px-4 py-2 text-gray-600 hover:bg-gray-50 rounded-lg transition-colors mb-2"
-              data-testid="sidebar-language-toggle"
-            >
-              <Globe className="w-5 h-5" />
-              <span className="font-medium">
-                {i18n.language === 'he' ? 'English' : 'עברית'}
-              </span>
-            </button>
+            <div className="mb-2">
+              <LanguageSelector variant="light" />
+            </div>
 
             <button
               onClick={handleLogout}

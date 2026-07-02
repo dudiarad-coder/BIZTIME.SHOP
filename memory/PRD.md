@@ -42,6 +42,14 @@
   - כפתור הורדה בטבלת החשבוניות
 - מודל תשלום ב-UI: כפתור "שלם" לחשבוניות לא-שולמו, מודל עם פירוט + הודעת דמו
 - **עמוד היסטוריית תשלומים** (`/payments`, PaymentsPage.js): כרטיסי סיכום (סה"כ התקבל, הושלמו, ממתינים) + טבלת עסקאות עם חשבונית/לקוח/סכום/אמצעי/סטטוס. פריט תפריט "תשלומים" ב-sidebar. נבדק בהצלחה עם screenshot (02/07/2026)
+
+### Phase 3 - Multi-language (02/07/2026, session 2)
+- נוספו 4 שפות: רוסית (ru), סינית (zh), הינדי (hi), תאית (th) - תרגום מלא של כל המפתחות ב-i18n.js
+- קומפוננטת LanguageSelector (components/LanguageSelector.js) - dropdown של 6 שפות בשמות מקוריים, משולבת ב-Layout (sidebar), Login, Register, Landing
+- בחירת שפה נשמרת ב-localStorage (biztime_lang) ונטענת באתחול
+- RTL רק לעברית; שאר השפות LTR אוטומטית
+- PDF fallback לאנגלית עבור שפות שאינן he/en
+- נבדק: כל 6 השפות אומתו בדפדפן (landing + dashboard)
 - נבדק: iteration_2.json - 25/25 backend, 100% frontend
 
 ## DB Collections
@@ -59,7 +67,6 @@
 
 ### P1
 - שליחת חשבוניות במייל (SendGrid/Resend - המשתמש אמר "נטפל בזה אחר כך", אין מפתח עדיין)
-- הוספת שפות: רוסית, סינית, הינדי, תאית (i18n.js)
 
 ### P2
 - התחברויות חברתיות נוספות: Facebook, Instagram, TikTok, X

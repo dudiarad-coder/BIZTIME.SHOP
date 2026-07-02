@@ -99,7 +99,7 @@ const PaymentsPage = () => {
                   {transactions.map((tx) => (
                     <tr key={tx.payment_id} className="hover:bg-gray-50" data-testid={`payment-row-${tx.payment_id}`}>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
-                        {new Date(tx.created_at).toLocaleDateString(i18n.language === 'he' ? 'he-IL' : 'en-US')}
+                        {new Date(tx.created_at).toLocaleDateString(i18n.language)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
                         {getInvoice(tx.invoice_id)?.invoice_number || '-'}
