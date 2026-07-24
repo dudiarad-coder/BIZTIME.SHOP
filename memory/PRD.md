@@ -130,6 +130,13 @@
 - נבדק: כל 6 השפות אומתו בדפדפן (landing + dashboard)
 - נבדק: iteration_2.json - 25/25 backend, 100% frontend
 
+### Phase 7 - Pre-deployment Constraints + Pre-Due Reminders (24/07/2026, session 7)
+- **Team size limit**: `POST /api/team` enforces max 5 users per workspace (owner + up to 4 members). 6th add returns 403.
+- **3-day pre-due friendly reminder**: `run_overdue_scan()` now queries invoices with due_date exactly 3 days ahead (UTC day range) and status in [draft, sent] & `pre_due_sent != True`. Sends friendly HTML reminder (he/en) from workspace SMTP to client email, then marks `pre_due_sent: True, pre_due_sent_at: <iso>` for idempotency. New `PRE_DUE_LABELS` + `build_pre_due_reminder_html`. Scan response now includes `pre_due_sent` counter.
+- **PayPal admin-only** was already enforced (line 1672-1675: is_team_member → 403). Verified.
+- Tested (iteration_7.json): 10/10 pytest cases pass. Includes team limit, pre-due happy path, no-double-send idempotency, SMTP-fail retry path, admin-only PayPal, CRUD regression.
+- ⚠️ Minor (P2): GET /api/invoices returns 500 on legacy docs missing `issue_date` (Pydantic strict). Consider making Invoice.issue_date Optional.
+
 ### Emergent Google Auth - verified (06/2026, session 3)
 - אינטגרציית Google Sign-in (Emergent-managed) אומתה במלואה מול ה-playbook הרשמי
 - תוקן redirect URL: window.location.origin + '/dashboard' (במקום /auth/callback) ב-LoginPage + RegisterPage
