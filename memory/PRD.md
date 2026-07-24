@@ -130,6 +130,13 @@
 - נבדק: כל 6 השפות אומתו בדפדפן (landing + dashboard)
 - נבדק: iteration_2.json - 25/25 backend, 100% frontend
 
+### Emergent Google Auth - verified (06/2026, session 3)
+- אינטגרציית Google Sign-in (Emergent-managed) אומתה במלואה מול ה-playbook הרשמי
+- תוקן redirect URL: window.location.origin + '/dashboard' (במקום /auth/callback) ב-LoginPage + RegisterPage
+- Backend: POST /api/auth/google-session (החלפת session_id ב-session_token, cookie httpOnly). משתמש Google חדש מקבל trial של 3 ימים אוטומטית
+- נבדק: iteration_6.json - 12/12 בדיקות Google auth + 8/8 רגרסיה אימייל/סיסמה, 100% frontend (כפתורים, redirect, dashboard עם cookie)
+- /app/auth_testing.md עודכן עם playbook בדיקות עדכני
+
 ## DB Collections
 - users: {user_id, email, password(bcrypt), name, picture, role, language, created_at}
 - user_sessions: {user_id, session_token, expires_at}
