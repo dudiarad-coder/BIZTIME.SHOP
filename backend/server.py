@@ -1368,6 +1368,12 @@ async def add_team_member(member_data: TeamMemberCreate, request: Request):
     if len(member_data.password) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
 
+    # Enforce max 5 users per workspace (owner + up to 4 additional members)
+    ws = workspace_of(user)
+    current_members = await db.users.count_documents({"owner_id": ws})
+    if current_members >= 4:
+        raise HTTPException(status_code=403, detail="Team size limit reached: maximum of 5 users per workspace (owner + 4 members)")
+
     existing = await db.users.find_one({"email": member_data.email})
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -2131,6 +2137,67 @@ ALERT_LABELS = {
 }
 
 
+PRE_DUE_LABELS = {
+    "he": {
+        "subject": "תזכורת ידידותית: חשבונית לתשלום בעוד 3 ימים",
+        "greeting": "שלום",
+        "intro": "רצינו להזכיר בעדינות שמועד התשלום של החשבונית הבאה מתקרב (בעוד 3 ימים):",
+        "invoice": "חשבונית", "amount": "סכום לתשלום", "due": "מועד תשלום",
+        "closing": "אם החשבונית כבר שולמה - תודה רבה, אנא התעלמו מהודעה זו.",
+        "regards": "תודה מראש",
+        "footer": "תזכורת אוטומטית ממערכת BizTime"
+    },
+    "en": {
+        "subject": "Friendly reminder: Invoice due in 3 days",
+        "greeting": "Hello",
+        "intro": "This is a gentle reminder that the following invoice is due in 3 days:",
+        "invoice": "Invoice", "amount": "Amount Due", "due": "Due Date",
+        "closing": "If the invoice has already been paid — thank you, and please disregard this message.",
+        "regards": "Thanks in advance",
+        "footer": "Automatic reminder from BizTime"
+    }
+}
+
+
+def build_pre_due_reminder_html(invoice: dict, client: dict, owner: dict, lang: str) -> str:
+    labels = PRE_DUE_LABELS.get(lang, PRE_DUE_LABELS["en"])
+    direction = "rtl" if lang == "he" else "ltr"
+    align = "right" if lang == "he" else "left"
+    symbol = CURRENCY_SYMBOLS.get(invoice.get("currency", "ILS"), invoice.get("currency", ""))
+    business_name = owner.get("name") or "BizTime"
+    return f"""
+    <div dir="{direction}" style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;background:#f9fafb;padding:24px;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;overflow:hidden;">
+        <tr><td style="background:#7c3aed;padding:18px 24px;">
+          <span style="color:#fff;font-size:20px;font-weight:bold;">{business_name}</span>
+        </td></tr>
+        <tr><td style="padding:24px;text-align:{align};">
+          <p style="font-size:16px;color:#1f2937;">{labels['greeting']} {client.get('name','')},</p>
+          <p style="font-size:14px;color:#4b5563;">{labels['intro']}</p>
+          <table width="100%" cellpadding="8" cellspacing="0" style="background:#f5f3ff;border-radius:8px;margin:16px 0;font-size:14px;">
+            <tr>
+              <td style="color:#4b5563;text-align:{align};">{labels['invoice']}</td>
+              <td style="color:#1f2937;font-weight:bold;text-align:{'left' if lang == 'he' else 'right'};">{invoice['invoice_number']}</td>
+            </tr>
+            <tr>
+              <td style="color:#4b5563;text-align:{align};">{labels['amount']}</td>
+              <td style="color:#7c3aed;font-weight:bold;font-size:18px;text-align:{'left' if lang == 'he' else 'right'};">{symbol}{float(invoice['amount']):,.2f}</td>
+            </tr>
+            <tr>
+              <td style="color:#4b5563;text-align:{align};">{labels['due']}</td>
+              <td style="color:#1f2937;text-align:{'left' if lang == 'he' else 'right'};">{format_pdf_date(invoice.get('due_date'))}</td>
+            </tr>
+          </table>
+          <p style="font-size:13px;color:#6b7280;">{labels['closing']}</p>
+          <p style="font-size:14px;color:#1f2937;margin-top:24px;">{labels['regards']},<br/><strong>{business_name}</strong></p>
+        </td></tr>
+        <tr><td style="padding:12px 24px;border-top:1px solid #e5e7eb;text-align:center;">
+          <span style="font-size:11px;color:#9ca3af;">{labels['footer']}</span>
+        </td></tr>
+      </table>
+    </div>"""
+
+
 def build_overdue_alert_html(invoices: list, clients_map: dict, lang: str) -> str:
     labels = ALERT_LABELS.get(lang, ALERT_LABELS["he"])
     direction = "rtl" if lang == "he" else "ltr"
@@ -2192,6 +2259,45 @@ async def run_overdue_scan() -> dict:
             {"$set": {"status": "overdue", "updated_at": now}}
         )
 
+    # 3-day pre-due friendly reminder to clients
+    pre_due_sent_count = 0
+    reminder_target_start = (now + timedelta(days=3)).replace(hour=0, minute=0, second=0, microsecond=0)
+    reminder_target_end = reminder_target_start + timedelta(days=1)
+    upcoming = await db.invoices.find(
+        {"status": {"$in": ["draft", "sent"]}, "pre_due_sent": {"$ne": True}, "due_date": {"$ne": None}},
+        {"_id": 0}
+    ).to_list(2000)
+    for inv in upcoming:
+        due = parse_due(inv.get("due_date"))
+        if not due or not (reminder_target_start <= due < reminder_target_end):
+            continue
+        if not inv.get("client_id"):
+            continue
+        client_doc = await db.clients.find_one({"client_id": inv["client_id"]}, {"_id": 0})
+        if not client_doc or not client_doc.get("email"):
+            continue
+        owner = await db.users.find_one({"user_id": inv["user_id"]}, {"_id": 0})
+        if not owner:
+            continue
+        if not (owner.get("email_settings") or {}).get("smtp_host"):
+            continue  # business email not connected - skip, will retry next scan
+        lang = owner.get("language") if owner.get("language") in PRE_DUE_LABELS else "en"
+        labels = PRE_DUE_LABELS[lang]
+        html = build_pre_due_reminder_html(inv, client_doc, owner, lang)
+        try:
+            await send_business_email(
+                owner, client_doc["email"],
+                f"{labels['subject']} - {inv['invoice_number']}",
+                html
+            )
+            await db.invoices.update_one(
+                {"invoice_id": inv["invoice_id"]},
+                {"$set": {"pre_due_sent": True, "pre_due_sent_at": now.isoformat()}}
+            )
+            pre_due_sent_count += 1
+        except Exception as e:
+            logging.getLogger(__name__).error(f"Pre-due reminder to {client_doc['email']} failed: {e}")
+
     pending = await db.invoices.find(
         {"status": "overdue", "overdue_alert_sent": {"$ne": True}}, {"_id": 0}
     ).to_list(1000)
@@ -2233,7 +2339,7 @@ async def run_overdue_scan() -> dict:
                 {"$set": {"overdue_alert_sent": True}}
             )
 
-    return {"marked_overdue": len(newly_overdue), "alerts_sent": alerts_sent}
+    return {"marked_overdue": len(newly_overdue), "alerts_sent": alerts_sent, "pre_due_sent": pre_due_sent_count}
 
 
 @api_router.post("/alerts/run-overdue-scan")
@@ -2248,7 +2354,7 @@ async def overdue_scheduler():
     while True:
         try:
             result = await run_overdue_scan()
-            if result["marked_overdue"] or result["alerts_sent"]:
+            if result["marked_overdue"] or result["alerts_sent"] or result.get("pre_due_sent"):
                 logging.getLogger(__name__).info(f"Overdue scan: {result}")
         except Exception as e:
             logging.getLogger(__name__).error(f"Overdue scheduler error: {e}")

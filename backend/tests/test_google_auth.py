@@ -14,7 +14,7 @@ import pytest
 import requests
 from datetime import datetime, timezone, timedelta
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://language-task-1.preview.emergentagent.com').rstrip('/')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://biztime-preview.preview.emergentagent.com').rstrip('/')
 API = f"{BASE_URL}/api"
 DB_NAME = "test_database"  # from /app/backend/.env
 

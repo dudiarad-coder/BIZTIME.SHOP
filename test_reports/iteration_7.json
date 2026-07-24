@@ -1,0 +1,37 @@
+{
+  "summary": "Tested new backend features in iteration 7: (1) POST /api/team max-5 team-size limit and (2) 3-day pre-due friendly reminder in run_overdue_scan. Also verified pre-existing PayPal admin-only restriction and basic CRUD/overdue regression. All 10 pytest cases pass. Test data cleaned up (workspace back to 2 users, no lingering PRE-TEST invoices).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/invoices", "issue": "ResponseValidationError → 500 if any invoice in DB is missing the required 'issue_date' field. Uncovered when a test inserted a raw invoice doc directly. Real users can't hit this via the API (POST /invoices always sets issue_date), but it makes GET /invoices brittle to any legacy/manually inserted rows. Consider making issue_date Optional in the response model or providing a default in the projection."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_team_limit_and_predue.py",
+    "/app/test_reports/pytest/iteration7_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py line 1374: `if current_members >= 4` – correct logic (owner + 4 members = 5). Uses count_documents on owner_id which counts only non-owner members. Semantically clean.",
+    "server.py line 2262-2299 (pre-due reminder loop): The 3-day window uses `(now + timedelta(days=3)).replace(hour=0,...)` and `+timedelta(days=1)` which is a 24h UTC-day slot. Fine for UTC-normalized due_dates, but if invoices are created with local-timezone timestamps or hour=23:59 UTC, they may fall outside the window. Consider comparing on `due.date() == (now + timedelta(days=3)).date()` for robustness.",
+    "server.py line 2298-2299: pre_due_sent failure path only logs; no per-invoice retry ceiling. If SMTP stays broken for weeks, every scan re-attempts sending. Consider adding a `pre_due_attempts` counter + backoff.",
+    "server.py line 2299: exception caught but no re-raise, so pre_due_sent flag correctly stays False and retry works next scan – good design for SMTP-fail path.",
+    "server.py line 1375: The 403 detail message 'Team size limit reached: maximum of 5 users per workspace (owner + 4 members)' is in English only. Consider i18n consistency with the rest of the Hebrew-oriented UI.",
+    "server.py is now 2394 lines. Splitting into routers/ (team.py, alerts.py, billing.py, invoices.py) is overdue – previous test reports flagged this too.",
+    "Response model for GET /api/invoices is strict: if any invoice doc in DB is missing required Pydantic fields (e.g., issue_date), the whole list endpoint returns 500. Consider Optional[str] with default None on optional legacy fields, or use `response_model_exclude_defaults` / skip validation on list endpoints."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_team_limit_and_predue.py (new - 10 test cases)"
+  ],
+  "success_rate": {
+    "backend": "100% (10/10 pytest cases pass)",
+    "frontend": "N/A (skipped per review request)"
+  },
+  "test_credentials": "admin@biztime.com / Admin123! and worker@biztime.com / Worker123! both verified working.",
+  "seed_data_creation": "None. Test inserted 3 TEST_limit_* team members and 2 fake invoices (PRE-TEST-*); ALL cleaned up in fixture teardown. Post-run verification: 0 TEST_/PRE-TEST records remain; admin workspace back to 2 users (owner + worker).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Iteration 7 tests live in /app/backend/tests/test_team_limit_and_predue.py. Team-limit test grows workspace to 5 users and cleans up. Pre-due test relies on real client with email + SMTP being 'connected but broken' (535 auth error). If SMTP creds ever get fixed in this env, pre_due_sent counter will be >=1 and the test still passes because it handles both branches. GET /api/invoices Pydantic strictness caused a race-only 500 during parallel test execution — resolved by including issue_date in raw invoice inserts and running without -n auto. Consider making Invoice.issue_date Optional to harden the endpoint against dirty data.",
+  "rca_of_the_issue": "GET /api/invoices 500 (during initial parallel pytest run): FastAPI response_model validation on List[Invoice] requires every doc to have `issue_date`. My test's raw db.invoices.insert_one skipped that field, so during the ~0.5s the fake invoice was present, GET /invoices from a parallel test worker failed validation. Fixed by adding issue_date to the raw insert. Underlying fragility remains (see minor issue)."
+}
